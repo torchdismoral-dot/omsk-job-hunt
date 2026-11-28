@@ -1,0 +1,4 @@
+# Кэш APK, собранный payload и логи провижининга в git не попадают
+cache/
+payload/
+logs/
