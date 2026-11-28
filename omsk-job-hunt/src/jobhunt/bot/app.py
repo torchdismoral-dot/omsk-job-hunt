@@ -15,6 +15,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from ..config import Settings, load_config, load_dotenv
 from ..db import DB, persistence_warning
 from ..pipeline import refresh
+from ..web.server import start_webapp, stop_webapp
 from .digest import send_digests
 from .handlers import build_router
 from .storage import SQLiteStorage
@@ -222,7 +223,13 @@ async def main() -> None:
     bootstrap = asyncio.create_task(ensure_database(settings, db_path))
     background.add(bootstrap)
     bootstrap.add_done_callback(background.discard)
-    await poll_forever(bot, dispatcher)
+    # HTTP-сервер шторки стартует до polling: Amvera проверяет живость по порту,
+    # а отказ поднять порт не должен оставлять бота без связи с Telegram.
+    runner = await start_webapp(settings)
+    try:
+        await poll_forever(bot, dispatcher)
+    finally:
+        await stop_webapp(runner)
 
 
 if __name__ == "__main__":

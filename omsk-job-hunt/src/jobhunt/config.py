@@ -98,6 +98,21 @@ class SourcesConfig:
 
 
 @dataclass
+class WebAppConfig:
+    """Telegram Mini App: шторка раздаётся тем же процессом, что и polling.
+
+    `url` — публичный HTTPS-адрес из панели Amvera. Пока он не задан, кнопка
+    шторки в чате не показывается, но сервер поднимается: адрес можно вписать
+    позже, не пересобирая образ.
+    """
+
+    enabled: bool = True
+    port: int = 80
+    path: str = "/miniapp/"
+    url: str | None = None
+
+
+@dataclass
 class Settings:
     town_omsk: int = 17
     remote_keywords: tuple[str, ...] = ()
@@ -109,6 +124,7 @@ class Settings:
     home_lng: float | None = None
     sources: SourcesConfig = field(default_factory=SourcesConfig)
     filters: FilterConfig = field(default_factory=FilterConfig)
+    webapp: WebAppConfig = field(default_factory=WebAppConfig)
 
     @property
     def home(self) -> tuple[float, float] | None:
@@ -124,6 +140,58 @@ class Settings:
     def hh_proxy(self) -> str | None:
         """Резидентный прокси для hh.ru: с датацентрового IP площадка даёт 403."""
         return os.environ.get(self.sources.hh_proxy_env) or None
+
+
+def parse_port(raw, default: int) -> int:
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if 1 <= value <= 65535 else default
+
+
+def normalize_path(path: str, default: str = "/miniapp/") -> str:
+    """Путь шторки со слэшами по краям: иначе относительные ссылки статики ломаются."""
+    value = (path or "").strip()
+    if not value:
+        return default
+    if not value.startswith("/"):
+        value = "/" + value
+    if not value.endswith("/"):
+        value += "/"
+    return value
+
+
+def parse_enabled(raw, default: bool) -> bool:
+    """`WEBAPP_ENABLED` из окружения: 0/false/no/off выключают, 1/true/yes/on включают."""
+    value = (raw or "").strip().lower()
+    if value in {"0", "false", "no", "off"}:
+        return False
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    return default
+
+
+def parse_webapp(raw, current: WebAppConfig) -> WebAppConfig:
+    """Блок `webapp:` из config.yaml; `WEBAPP_URL`/`WEBAPP_ENABLED` из окружения важнее файла.
+
+    Публичный домен известен только на хостинге, поэтому задаётся переменной в
+    панели Amvera — пересобирать образ ради смены адреса не нужно.
+    `WEBAPP_ENABLED=0` отключает шторку там, где наружу её выставить нельзя
+    (например, сервер на телефоне без публичного адреса).
+    """
+    data = raw or {}
+    config = WebAppConfig(
+        enabled=bool(data.get("enabled", current.enabled)),
+        port=parse_port(data.get("port"), current.port),
+        path=normalize_path(str(data.get("path", current.path))),
+        url=(str(data.get("url") or "").strip() or None),
+    )
+    env_url = (os.environ.get("WEBAPP_URL") or "").strip()
+    if env_url:
+        config.url = env_url
+    config.enabled = parse_enabled(os.environ.get("WEBAPP_ENABLED"), config.enabled)
+    return config
 
 
 def load_config(path: str | Path = "config.yaml") -> Settings:
@@ -189,6 +257,8 @@ def load_config(path: str | Path = "config.yaml") -> Settings:
     bot = data.get("bot") or {}
     settings.digest_hours = int(bot.get("digest_hours", settings.digest_hours))
     settings.refresh_hour = int(bot.get("refresh_hour", settings.refresh_hour))
+
+    settings.webapp = parse_webapp(data.get("webapp"), settings.webapp)
 
     # Переменная окружения важнее файла: на хостинге секреты задаются в панели.
     admin_id = os.environ.get("ADMIN_ID") or data.get("admin_id")

@@ -1,4 +1,4 @@
-# Конфиг Amvera Cloud (бот на long polling, HTTP-порт не слушает).
+# Конфиг Amvera Cloud: бот на long polling + HTTP-сервер Telegram Mini App на 80.
 # Ключи проверены по примерам реальных проектов; если панель попросит иначе —
 # те же значения задаются в интерфейсе, файл не единственный способ.
 meta:
@@ -17,9 +17,11 @@ run:
   command: python main.py
   # Постоянный диск. Без него база вакансий и FSM обнуляются при каждом деплое.
   persistenceMount: /data
-  # Бот живёт на long polling и порт не слушает; поле нужно, чтобы панель
-  # не считала контейнер нездоровым. singleton — одна копия, иначе два
-  # поллинга делят обновления, zeroDowntime — не нужен для одного процесса.
+  # Порт слушает HTTP-сервер шторки (src/jobhunt/web/server.py): Amvera
+  # транслирует containerPort в servicePort и выдаёт публичный HTTPS-домен —
+  # только по HTTPS Telegram и открывает Mini App. Слушаем 0.0.0.0, иначе 502.
+  # singleton — одна копия, иначе два поллинга делят обновления,
+  # zeroDowntime — не нужен для одного процесса.
   containerPort: 80
   singleton: true
   zeroDowntime: false

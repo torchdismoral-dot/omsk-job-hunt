@@ -1,5 +1,7 @@
 import pathlib
 
+import pytest
+
 from jobhunt.config import load_config
 
 REPO_CONFIG = pathlib.Path(__file__).resolve().parents[1] / "config.yaml"
@@ -13,6 +15,21 @@ hh:
   delay_ms: 200
   search_period_days: 1
 """
+
+WEBAPP_SECTION = """
+webapp:
+  enabled: false
+  port: 8080
+  path: miniapp
+  url: "https://example.org/miniapp/"
+"""
+
+
+@pytest.fixture(autouse=True)
+def clean_webapp_env(monkeypatch):
+    """WEBAPP_URL/WEBAPP_ENABLED перекрывают файл: тесты не должны зависеть от окружения хоста."""
+    monkeypatch.delenv("WEBAPP_URL", raising=False)
+    monkeypatch.delenv("WEBAPP_ENABLED", raising=False)
 
 
 def write_config(tmp_path, text):
@@ -65,3 +82,62 @@ def test_shipped_config_enables_hh():
     assert settings.sources.hh_enabled is True
     assert settings.sources.hh_base_url == "https://hh.ru"
     assert settings.sources.hh_area_remote == 113
+
+
+def test_webapp_defaults_without_section(tmp_path):
+    settings = load_config(write_config(tmp_path, "# пусто"))
+    assert settings.webapp.enabled is True
+    assert settings.webapp.port == 80
+    assert settings.webapp.path == "/miniapp/"
+    assert settings.webapp.url is None
+
+
+def test_webapp_section_overrides_defaults(tmp_path):
+    settings = load_config(write_config(tmp_path, WEBAPP_SECTION))
+    assert settings.webapp.enabled is False
+    assert settings.webapp.port == 8080
+    assert settings.webapp.url == "https://example.org/miniapp/"
+
+
+def test_webapp_path_is_normalized(tmp_path):
+    # Без слэшей относительные ссылки статики (app.js, meta.json) ломаются.
+    assert load_config(write_config(tmp_path, WEBAPP_SECTION)).webapp.path == "/miniapp/"
+    assert load_config(write_config(tmp_path, "webapp:\n  path: /app/\n")).webapp.path == "/app/"
+
+
+def test_webapp_url_from_env_wins(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEBAPP_URL", "https://omwork.amvera.io/miniapp/")
+    settings = load_config(write_config(tmp_path, WEBAPP_SECTION))
+    assert settings.webapp.url == "https://omwork.amvera.io/miniapp/"
+
+
+def test_webapp_enabled_env_off_wins_over_yaml(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEBAPP_ENABLED", "0")
+    assert load_config(write_config(tmp_path, "webapp:\n  enabled: true\n")).webapp.enabled is False
+
+
+def test_webapp_enabled_env_on_wins_over_yaml(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEBAPP_ENABLED", "true")
+    assert load_config(write_config(tmp_path, WEBAPP_SECTION)).webapp.enabled is True
+
+
+def test_webapp_enabled_env_garbage_ignored(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEBAPP_ENABLED", "может быть")
+    assert load_config(write_config(tmp_path, "webapp:\n  enabled: false\n")).webapp.enabled is False
+
+
+def test_webapp_url_empty_in_yaml_stays_none(tmp_path):
+    settings = load_config(write_config(tmp_path, 'webapp:\n  url: ""\n'))
+    assert settings.webapp.url is None
+
+
+def test_webapp_bad_port_falls_back(tmp_path):
+    assert load_config(write_config(tmp_path, "webapp:\n  port: abc\n")).webapp.port == 80
+    assert load_config(write_config(tmp_path, "webapp:\n  port: 99999\n")).webapp.port == 80
+
+
+def test_shipped_config_enables_webapp():
+    settings = load_config(REPO_CONFIG)
+    assert settings.webapp.enabled is True
+    assert settings.webapp.port == 80
+    assert settings.webapp.path == "/miniapp/"

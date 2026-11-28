@@ -1,5 +1,12 @@
 pyyaml>=6.0
-aiogram>=3.20,<4
+# aiogram 3.32+ не импортируется на python 3.11 (rich_text_union: typing.Union
+# хэширует Annotated-метаданные pydantic, на 3.11 падает unhashable FailFast).
+# Продакшн (Docker python:3.11-slim) и телефон (Debian bookworm, py3.11)
+# живут на 3.11 — держим верхнюю границу ниже 3.32.
+aiogram>=3.20,<3.32
 apscheduler>=3.10,<4
+# HTTP-сервер Mini App. Стоит и как зависимость aiogram, но мы импортируем его
+# сами (jobhunt/web/server.py), поэтому фиксируем явно.
+aiohttp>=3.9,<4
 # Без tzdata в slim-образах Linux не резолвится TZ=Asia/Omsk и планировщик живёт в UTC
 tzdata>=2024.1

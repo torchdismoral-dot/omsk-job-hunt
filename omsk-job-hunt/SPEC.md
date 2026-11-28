@@ -364,11 +364,15 @@ omsk-job-hunt/
 │   ├── ranker.py            # by_date / by_salary / by_distance
 │   ├── pipeline.py          # fetch -> normalize -> filter -> upsert -> rank
 │   ├── cli.py               # python -m jobhunt.cli top --by salary
-│   └── bot/
-│       ├── app.py           # Bot, Dispatcher, polling
-│       ├── handlers.py      # /start, /top, callback top:/more:
-│       ├── keyboards.py     # три режима + «показать ещё»
-│       └── messages.py      # HTML-рендер, по 8 вакансий на сообщение
+│   ├── bot/
+│   │   ├── app.py           # Bot, Dispatcher, polling + подъём HTTP-сервера
+│   │   ├── handlers.py      # /start, /top, callback top:/more:
+│   │   ├── keyboards.py     # три режима + «показать ещё»
+│   │   └── messages.py      # HTML-рендер, по 8 вакансий на сообщение
+│   └── web/
+│       ├── server.py        # aiohttp: /healthz, /miniapp/, meta.json
+│       ├── meta.py          # справочники шторки из тех же словарей, что и клавиатуры
+│       └── static/          # index.html, app.js, styles.css — без сборки
 └── tests/
     ├── fixtures/superjob_omsk.json
     ├── fixtures/trudvsem_omsk.json
@@ -459,6 +463,8 @@ bot:
 | M4 | «по близости» по координатам | ближние первыми, удалёнка в конце — **закрыт вместе с M1** |
 | M5 | hh.ru без Playwright | third source: 280+ вакансий за прогон, отказ hh не роняет сбор — **закрыт 28.11.2026**, 276 тестов |
 | M6 | сбор не зависит от одного источника + диагностика | `/refresh` падает на Amvera → база пустая: источники изолированы, есть `/stats`, автосбор пустой базы, история прогонов — **закрыт 28.11.2026**, 306 тестов |
+| M7 | Mini App, фаза A: HTTP-сервер и каркас шторки | `/healthz` и `/miniapp/` отдаются тем же процессом, что и polling; отказ порта не роняет бота — **написан 28.11.2026**, 338 тестов |
+| M8 | Mini App, фаза B: сохранение настроек из шторки | `sendData` → `web_app_data` → `user_settings`; битый payload не ломает бота |
 
 ---
 
@@ -476,3 +482,71 @@ bot:
 | База вне `/data` стирается при деплое | `persistence_warning` в логах и в `/stats`; переменные задаются в панели Amvera, `ENV` из `Dockerfile` платформа не читает |
 | После деплоя база пустая до 09:00 | `ensure_database` запускает сбор через 10 с после старта, до 3 попыток |
 | Планировщик и ручной `/refresh` выкачивают площадки дважды | один прогон за раз через `asyncio.Lock` |
+| HTTP-сервер шторки не поднял порт (занят, нет прав) | `start_webapp` ловит `OSError`, пишет ошибку и возвращает `None`: polling продолжается, бот жив |
+| Telegram кэширует страницу шторки | `Cache-Control: no-store` на разметке и `meta.json`; в фазе B — версия в query адреса кнопки |
+
+---
+
+## 15. Telegram Mini App (фаза A, 28.11.2026)
+
+Шторка настроек вместо четырёх шагов в чате. Фаза A — транспорт и каркас:
+страница открывается, справочники приходят с сервера. Сохранение настроек —
+фаза B.
+
+### 15.1 Почему aiohttp в том же процессе
+
+Бот живёт на long polling, но Telegram открывает Mini App только по HTTPS, а
+Amvera выдаёт домен на `containerPort`. Второй проект под статику — лишний
+деплой и CORS, поэтому HTTP-сервер поднят рядом с polling: `web.AppRunner` +
+`TCPSite("0.0.0.0", port)` с `handle_signals=False`, чтобы не перехватывать
+сигналы у aiogram. `aiohttp` уже стоит как зависимость aiogram, в
+`requirements.txt` закреплён явно.
+
+### 15.2 Маршруты
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| GET | `/healthz` | `{"ok": true}` — без обращения к базе и диску |
+| GET | `/miniapp` | 301 на `/miniapp/` |
+| GET | `/miniapp/` | `index.html` |
+| GET | `/miniapp/meta.json` | справочники фильтров |
+| GET | `/miniapp/{name}` | `app.js`, `styles.css` — только из белого списка |
+
+Заголовки: `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer`, CSP с разрешённым `https://telegram.org`.
+Конкретные пути регистрируются раньше `{name}`, иначе их перехватит динамика.
+
+### 15.3 meta.json — один источник правды
+
+`web/meta.py` собирает мету из `SPHERES` (filters.py), `STOP_GROUPS` и
+`LOCATIONS` (bot/prefs.py), `SALARY_CHOICES` (bot/keyboards.py). Regex-паттерны
+сфер наружу не отдаются — только ключ и подпись. Границы слайдера зарплаты:
+30 000–150 000 ₽ с шагом 5 000, прежние фиксированные варианты остаются
+быстрыми пресетами. Тест сверяет ключи меты со словарями бота.
+
+### 15.4 Порт и отказоустойчивость
+
+`resolve_port`: `WEBAPP_PORT` → `PORT` (задаёт Amvera) → `port` из
+`config.yaml` → 80; невалидное значение отбрасывается с предупреждением.
+`start_webapp` ловит `OSError` (порт занят, нет прав) и возвращает `None` —
+polling продолжается. `stop_webapp(None)` — no-op, вызывается в `finally`
+после `poll_forever`. Публичный адрес задаётся `WEBAPP_URL`: он известен
+только на хостинге, поэтому переменная важнее `config.yaml`.
+
+### 15.5 Что проверено
+
+- 23 теста сервера: маршруты и типы ответов, белый список статики, отказ на
+  traversal, отсутствие regex в мете, кириллица в JSON, заголовки,
+  `resolve_port`, подъём на реальном порту с живым HTTP-запросом, поведение
+  при занятом порте;
+- 7 тестов конфига: дефолты, блок `webapp:`, нормализация пути, приоритет
+  `WEBAPP_URL`, отбрасывание мусорного порта;
+- локальный смоук: все маршруты отдают 200, неизвестный файл — 404.
+
+### 15.6 Фаза B (следующая)
+
+`Telegram.WebApp.sendData(payload)` → `message.web_app_data` → валидация →
+`save_user_settings`. Кнопка `InlineKeyboardButton(web_app=WebAppInfo(url))`
+появится в главном меню, когда `WEBAPP_URL` задан. Там же — личная геолокация
+(колонки `lat`/`lng` в `user_settings`) и расчёт расстояния от дома
+пользователя, а не от центра Омска.
