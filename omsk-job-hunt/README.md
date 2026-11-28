@@ -68,6 +68,19 @@ Git-репозиторий лежит выше проекта (в `D:\CLAUDE COD
 
 `.env` на хостинг не нужен и не должен туда попадать — он в `.gitignore`.
 
+## Сервер на телефоне (без хостинга)
+
+Бот может жить на Android-телефоне: Termux + Debian bookworm в proot,
+провижининг и деплой по USB целиком автоматизированы. Подробности,
+troubleshooting и архитектура — в [`docs/ANDROID_SERVER.md`](docs/ANDROID_SERVER.md).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\phone\provision.ps1      # первичная установка
+powershell -ExecutionPolicy Bypass -File scripts\phone\deploy.ps1 -Message "..."  # обновить код
+powershell -ExecutionPolicy Bypass -File scripts\phone\test-on-phone.ps1  # тесты в прод-среде (py3.11)
+powershell -ExecutionPolicy Bypass -File scripts\phone\status.ps1         # диагностика
+```
+
 ## Переменные окружения
 
 | Переменная        | По умолчанию  | Назначение                                  |

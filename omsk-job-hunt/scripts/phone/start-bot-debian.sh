@@ -14,6 +14,10 @@ if [ -f "$PIDFILE" ]; then
   fi
 fi
 
+# Маркер старта для deploy.ps1: «Start polling» ищется только после последней
+# такой строки, иначе успешный polling прошлого запуска даст ложный успех
+echo "=== $(date '+%F %T') start ===" >> /sdcard/Download/jobhunt-bot.log 2>/dev/null || true
+
 # setsid + nohup: процесс переживает закрытие терминала Termux
 if command -v setsid >/dev/null 2>&1; then
   setsid nohup "$HOME/enter-debian.sh" /root/jobhunt/run-bot.sh >>"$LOG" 2>&1 &

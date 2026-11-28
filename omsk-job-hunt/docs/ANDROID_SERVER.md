@@ -66,8 +66,41 @@ provision.ps1                             Termux
 | Перезапустить бота | Termux: `bash ~/jobhunt-app/start-bot-debian.sh` |
 | Зайти в Debian | Termux: `~/enter-debian.sh` |
 | Бэкап баз на ПК (по USB) | Termux: `bash ~/jobhunt-app/backup.sh` (нужен запущенный `serve.py` + `adb reverse`; копии всегда падают в `~/backup`) |
-| Обновить код бота | на ПК пересобрать `payload/app.tar.gz`, распаковать поверх `/root/jobhunt` в госте, перезапустить бота |
+| Обновить код бота | `powershell -File scripts\phone\deploy.ps1 -Message "что меняем"` (соберёт, перенесёт, перезапустит, проверит polling) |
+| Перезапустить бота без нового кода | `powershell -File scripts\phone\deploy.ps1 -Restart` |
+| Прогнать тесты в прод-среде (py3.11) | `powershell -File scripts\phone\test-on-phone.ps1` (или `-Filter "webapp"`) |
 | Лог бота | `status.ps1` или в Termux: `tail -f ~/debian-rootfs/root/jobhunt/bot.log` |
+
+## Деплой и тесты одной командой
+
+`deploy.ps1` заменяет ручные `adb push` + `input text` + `cat`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\phone\deploy.ps1 -Message "починил дайджест"
+```
+
+Что происходит: тесты на ПК (красное не уезжает) → `payload/deploy.tar.gz`
+(`src/`, `main.py`, `config.yaml`, `requirements.txt`, без `__pycache__`) →
+`serve.py` + `adb reverse` → пуш `deploy.sh` → одна строка в Termux → телефон
+сам тянет архив, распаковывает поверх `/root/jobhunt`, при изменении
+`requirements.txt` ставит зависимости в venv, перезапускает бота и докладывает
+маркерами `dep-00…dep-05, DONE` в `logs/progress.log`. Успех = «Start polling»
+после последнего стартового маркера `=== ... start ===` в логе бота (маркер
+пишет `start-bot-debian.sh`, иначе polling прошлого запуска дал бы ложный
+успех). Провал = скриншот + хвост лога + `exit 1`.
+
+- `-Restart` — только перезапуск: маркер `/sdcard/Download/deploy-restart`,
+  архив не собирается и не тянется.
+- `-SkipTests`, `-NoType`, `-TimeoutSec` — как в `provision.ps1`.
+- Минута тишины после ввода = инжект не дошёл: скрипт повторяет ввод один раз.
+- `test-on-phone.ps1` гоняет pytest ВНУТРИ гостя (python 3.11 + боевой aiogram):
+  кладёт `tests/`, `conftest.py`, `pytest.ini` и `src/` в `/sdcard/jhtests`
+  (`src/` обязателен: тест шторки ищет статику относительно корня тестов),
+  отчёт уезжает в `scripts/phone/logs/tests-<время>.log`.
+
+Инжект `input text` остаётся самым хрупким звеном (нужен разблокированный
+экран и Termux на переднем плане). Полный уход от него — через Termux
+RUN_COMMAND intent (`allow-external-apps=true`), это бэклог M12.1.
 
 ## Ручной ввод (если input text не сработал)
 
@@ -100,6 +133,7 @@ pkg i -y curl; curl -s http://127.0.0.1:8765/n.sh -o n.sh; bash n.sh
 | `FAIL:pkg-install` | Нет Wi-Fi/интернета на телефоне |
 | Бот умер после ребута | Не включён автозапуск Termux в MIUI (см. шаг 7); открой приложение Termux:Boot один раз вручную |
 | Бот есть, но 409 Conflict в логе | Одновременно работает копия на Amvera — останови контейнер там |
+| «Telegram недоступен» в логе бота, остальные сайты открываются | Провайдер режет `api.telegram.org` по всей сети: проверь с ПК `curl https://api.telegram.org/`. Бот ретраит сам и оживает без вмешательства; деплой в этом случае печатает маркер `dep-05-net-bad` и предупреждение |
 | `phantom process` убивает бота (Android 12+) | `adb shell settings put global settings_enable_monitor_phantom_procs false` + `device_config` (provision делает сам) |
 
 ## Что где лежит
