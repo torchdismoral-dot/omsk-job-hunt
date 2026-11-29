@@ -1,6 +1,6 @@
 /* Шторка настроек OmWork.
-   Фаза A: читаем справочники с сервера и рисуем форму. Сохранение через
-   Telegram.WebApp.sendData появится в фазе B — до этого форма никуда не пишет. */
+   Фаза B: форма шлёт настройки боту через Telegram.WebApp.sendData
+   (нативная MainButton «Сохранить»); бот валидирует и пишет их в базу. */
 'use strict';
 
 let meta = null;
@@ -145,6 +145,29 @@ async function loadMeta() {
   return response.json();
 }
 
+function payload() {
+  return JSON.stringify({
+    v: 1,
+    location: state.location,
+    spheres: Array.from(state.spheres),
+    stop_groups: Array.from(state.stopGroups),
+    min_salary: state.minSalary
+  });
+}
+
+/* Сохраняет нативная MainButton Telegram: её видно даже когда страница
+   прокручена, и она не спорит с разметкой. Вне Telegram кнопки нет. */
+function setupSaveButton(app) {
+  if (!app || !app.MainButton) return;
+  app.MainButton.setText('Сохранить');
+  app.MainButton.show();
+  app.MainButton.onClick(() => {
+    app.sendData(payload());
+    app.MainButton.hide();
+    showNotice('Отправлено боту: подтверждение и свежая подборка придут в чат.');
+  });
+}
+
 async function boot() {
   const app = webApp();
   applyTheme(app);
@@ -167,6 +190,7 @@ async function boot() {
     document.getElementById('salaryValue').textContent = money(state.minSalary);
   });
   render();
+  setupSaveButton(app);
 }
 
 document.addEventListener('DOMContentLoaded', boot);

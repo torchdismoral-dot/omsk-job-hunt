@@ -124,7 +124,7 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
         await state.clear()
         await message.answer(
             summary(prefs, has_vacancies=bool(found)),
-            reply_markup=main_menu_keyboard(prefs.digest_enabled),
+            reply_markup=main_menu_keyboard(prefs.digest_enabled, settings.webapp.url),
         )
         if found:
             await send_slice(message, settings, db_path, "date", 0, prefs, limit=5)
@@ -139,7 +139,7 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
             return
         await message.answer(
             "С возвращением. Выбери сортировку или загляни в ⚙️ Настройки.",
-            reply_markup=main_menu_keyboard(prefs.digest_enabled),
+            reply_markup=main_menu_keyboard(prefs.digest_enabled, settings.webapp.url),
         )
 
     @router.message(Command("cancel"))

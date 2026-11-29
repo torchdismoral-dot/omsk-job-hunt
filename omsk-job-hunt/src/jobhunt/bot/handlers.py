@@ -14,6 +14,7 @@ from .donations import build_donate_router
 from .feed import send_slice
 from .keyboards import MODE_LABELS, main_menu_keyboard
 from .onboarding import build_onboarding_router
+from .webapp import build_webapp_router
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +24,7 @@ def build_router(settings: Settings, db_path: str) -> Router:
     # Первым: команда админа не должна попасть в FSM-перехват онбординга
     router.include_router(build_admin_router(settings, db_path))
     router.include_router(build_onboarding_router(settings, db_path))
+    router.include_router(build_webapp_router(settings, db_path))
     router.include_router(build_donate_router(settings, db_path))
 
     def prefs_for(user_id: int):
@@ -98,7 +100,9 @@ def build_router(settings: Settings, db_path: str) -> Router:
         finally:
             db.close()
         await callback.answer("Рассылка включена" if enabled else "Рассылка выключена")
-        await callback.message.edit_reply_markup(reply_markup=main_menu_keyboard(enabled))
+        await callback.message.edit_reply_markup(
+            reply_markup=main_menu_keyboard(enabled, settings.webapp.url)
+        )
 
     @router.message(Command("top"))
     async def top(message: Message) -> None:
@@ -107,7 +111,8 @@ def build_router(settings: Settings, db_path: str) -> Router:
             await message.answer("Сначала настроим выдачу: нажми /start.")
             return
         await message.answer(
-            "Как отсортировать?", reply_markup=main_menu_keyboard(prefs.digest_enabled)
+            "Как отсортировать?",
+            reply_markup=main_menu_keyboard(prefs.digest_enabled, settings.webapp.url),
         )
 
     @router.callback_query(F.data.startswith("top:"))

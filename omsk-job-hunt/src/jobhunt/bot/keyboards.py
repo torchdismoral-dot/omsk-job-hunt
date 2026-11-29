@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from .prefs import LOCATIONS, STOP_GROUPS, format_salary, group_selected, location_key
 from ..filters import SPHERES
@@ -14,7 +14,9 @@ SALARY_CHOICES = (30000, 40000, 55000, 80000)
 DONATION_STARS = (50, 100, 500)
 
 
-def main_menu_keyboard(digest_on: bool = True) -> InlineKeyboardMarkup:
+def main_menu_keyboard(
+    digest_on: bool = True, webapp_url: str | None = None
+) -> InlineKeyboardMarkup:
     modes = [
         InlineKeyboardButton(text=label, callback_data=f"top:{mode}")
         for mode, label in MODE_LABELS.items()
@@ -25,7 +27,19 @@ def main_menu_keyboard(digest_on: bool = True) -> InlineKeyboardMarkup:
         callback_data="digest:toggle",
     )
     donate = InlineKeyboardButton(text="❤️ Поддержать проект", callback_data="donate")
-    return InlineKeyboardMarkup(inline_keyboard=[modes, [settings, digest], [donate]])
+    rows = [modes, [settings, digest], [donate]]
+    # Кнопка шторки только при настроенном WEBAPP_URL: Telegram открывает
+    # Mini App исключительно по HTTPS, пустой адрес сломал бы кнопку.
+    if webapp_url:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="🪟 Настройки — шторка",
+                    web_app=WebAppInfo(url=webapp_url),
+                )
+            ]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def donate_keyboard() -> InlineKeyboardMarkup:
