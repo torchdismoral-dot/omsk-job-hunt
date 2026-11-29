@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <!-- viewport-fit=cover: шторка Telegram занимает всю высоту, нужен safe-area -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OmWork — настройки выдачи</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="page" id="page">
+    <header class="page__header">
+      <h1 class="page__title">Настройки выдачи</h1>
+      <p class="page__subtitle" id="greeting">Загружаю справочники…</p>
+    </header>
+
+    <div class="notice" id="notice" hidden></div>
+
+    <section class="card" id="card-location">
+      <h2 class="card__title">Где искать</h2>
+      <div class="options" id="locations"></div>
+    </section>
+
+    <section class="card" id="card-spheres">
+      <h2 class="card__title">Сферы</h2>
+      <div class="options" id="spheres"></div>
+      <p class="hint">Ничего не отмечено — показываю всё, кроме исключённого.</p>
+    </section>
+
+    <section class="card" id="card-salary">
+      <h2 class="card__title">Минимальная зарплата</h2>
+      <output class="salary__value" id="salaryValue">—</output>
+      <input class="salary__slider" type="range" id="salary" min="30000" max="150000" step="5000" value="40000">
+      <div class="salary__presets" id="salaryPresets"></div>
+    </section>
+
+    <section class="card" id="card-stopwords">
+      <h2 class="card__title">Что исключить</h2>
+      <div class="chips" id="stopGroups"></div>
+    </section>
+
+    <footer class="page__footer">
+      <p class="hint" id="phaseHint">Каркас шторки: сохранение настроек появится на следующем шаге.</p>
+    </footer>
+  </main>
+</body>
+</html>

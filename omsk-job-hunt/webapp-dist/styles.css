@@ -1,0 +1,166 @@
+/* Тема Telegram подставляется из themeParams в app.js; значения ниже —
+   фолбэк для обычного браузера, чтобы страницу можно было проверить вне бота. */
+:root {
+  --tg-bg: #ffffff;
+  --tg-text: #1c1c1e;
+  --tg-hint: #8e8e93;
+  --tg-card: #f2f2f7;
+  --tg-accent: #3390ec;
+  --radius: 14px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--tg-bg);
+  color: var(--tg-text);
+  font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.page {
+  padding: calc(12px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom));
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.page__header {
+  margin-bottom: 14px;
+}
+
+.page__title {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.page__subtitle {
+  margin: 4px 0 0;
+  color: var(--tg-hint);
+  font-size: 13px;
+}
+
+.card {
+  background: var(--tg-card);
+  border-radius: var(--radius);
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.card__title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--tg-hint);
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  background: var(--tg-bg);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.option--checked {
+  border-color: var(--tg-accent);
+}
+
+.option__mark {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--tg-hint);
+  border-radius: 6px;
+}
+
+.option--radio .option__mark {
+  border-radius: 50%;
+}
+
+.option--checked .option__mark {
+  border-color: var(--tg-accent);
+  background: var(--tg-accent);
+  box-shadow: inset 0 0 0 4px var(--tg-bg);
+}
+
+.option__label {
+  flex: 1;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: var(--tg-hint);
+  font-size: 12px;
+}
+
+.salary__value {
+  display: block;
+  font-size: 26px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.salary__slider {
+  width: 100%;
+  accent-color: var(--tg-accent);
+}
+
+.salary__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip,
+.preset {
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: var(--tg-bg);
+  border: 1px solid var(--tg-hint);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.chip--checked,
+.preset--checked {
+  background: var(--tg-accent);
+  border-color: var(--tg-accent);
+  color: #fff;
+}
+
+.notice {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff4e5;
+  color: #8a5300;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.page__footer {
+  text-align: center;
+}
