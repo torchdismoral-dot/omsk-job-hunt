@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Публикует шторку на GitHub Pages: пересобирает webapp-dist и пушит его
