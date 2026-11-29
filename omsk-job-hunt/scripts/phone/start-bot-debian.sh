@@ -4,6 +4,10 @@
 # Кладётся в ~/.termux/boot для автостарта после перезагрузки телефона.
 termux-wake-lock >/dev/null 2>&1 || true
 
+# Демон живучести (M9): гарантируем на любом пути, включая «already running»
+pgrep -f 'jobhunt-app/watchdog.sh' >/dev/null 2>&1 || \
+  setsid nohup bash "$HOME/jobhunt-app/watchdog.sh" >>/sdcard/Download/jobhunt-watchdog.log 2>&1 &
+
 PIDFILE="$HOME/jobhunt-app/bot-debian.pid"
 LOG="$HOME/jobhunt-app/bot-debian.log"
 if [ -f "$PIDFILE" ]; then

@@ -47,3 +47,9 @@ if (Test-Path $ProgLog) {
     Write-Host "== последние шаги прогресса:"
     Get-Content $ProgLog | Select-Object -Last 15
 }
+
+Write-Host "== watchdog (последние 5 строк):"
+(& $ADB -s $Serial shell "tail -n 5 /sdcard/Download/jobhunt-watchdog.log 2>/dev/null") -join "`n"
+
+Write-Host "== батарея / бэкапы:"
+(& $ADB -s $Serial shell "dumpsys battery | grep -E 'level|temperature'; echo '--- последние бэкапы:'; ls -1t /sdcard/Download/backup/ 2>/dev/null | head -3") -join "`n"

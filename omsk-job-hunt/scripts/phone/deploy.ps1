@@ -71,6 +71,11 @@ if ($Restart) {
     $null = Invoke-AdbShell -Serial $Serial -Cmd "rm -f /sdcard/Download/deploy-restart"
 }
 $null = Invoke-Adb -Serial $Serial push (Join-Path $Payload "deploy.sh") /sdcard/Download/deploy.sh
+# скрипты ~/jobhunt-app едут рядом с триггером: deploy.sh синхронизирует их
+foreach ($s in "start-bot-debian.sh", "watchdog.sh", "backup-db.sh") {
+    Write-LfFile ([IO.File]::ReadAllText((Join-Path $PhoneDir $s))) (Join-Path $Payload $s)
+    $null = Invoke-Adb -Serial $Serial push (Join-Path $Payload $s) "/sdcard/Download/$s"
+}
 
 # ---- 4. одна строка в Termux -----------------------------------------------
 Write-Host "== [4/5] команда в Termux"

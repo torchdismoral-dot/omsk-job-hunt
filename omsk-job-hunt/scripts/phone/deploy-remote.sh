@@ -12,9 +12,22 @@ BOTLOG=/sdcard/Download/jobhunt-bot.log
 
 fetch() { local i; for i in 1 2 3 4 5 6; do curl -sf "$1" -o "$2" && return 0; sleep 5; done; return 1; }
 log()  { local i; for i in 1 2 3; do curl -s "$BASE/log/$1" >/dev/null 2>&1 && return 0; sleep 3; done; echo "[termux] log-missed: $1"; }
-die()  { log "FAIL:$1"; exit 1; }
+die()  { log "FAIL:$1"; rm -f /sdcard/Download/deploy-lock; exit 1; }
 
 log dep-00-start
+# watchdog (M9) пропускает свои циклы, пока свеж замок деплоя: иначе он может
+# поднять второго бота между нашим kill и start (409 Conflict)
+touch /sdcard/Download/deploy-lock
+
+# скрипты ~/jobhunt-app синхронизируются с ПК каждый деплой; mv, а не cp
+# поверх: живой watchdog продолжает исполнять старый inode без глюков
+for f in start-bot-debian.sh watchdog.sh backup-db.sh; do
+  src="/sdcard/Download/$f"
+  if [ -f "$src" ] && ! cmp -s "$src" "$APP/$f" 2>/dev/null; then
+    cp "$src" "$APP/$f.tmp" && chmod +x "$APP/$f.tmp" && mv "$APP/$f.tmp" "$APP/$f" || die "sync-$f"
+    log "dep-00b-synced-$f"
+  fi
+done
 # venv/bin/python — симлинк на /usr/bin/python3.11 гостя: с хоста он битый,
 # поэтому guard проверяем ВНУТРИ proot
 "$HOME/enter-debian.sh" -c 'test -x /root/jobhunt/venv/bin/python' || die no-venv-run-provision
@@ -45,8 +58,15 @@ else
   fi
 fi
 
-pid=$(cat "$APP/bot-debian.pid" 2>/dev/null || echo "")
-[ -n "$pid" ] && kill "$pid" 2>/dev/null
+# Убиваем ВСЕ экземпляры бота (pidfile мог устареть после watchdog-рестартов),
+# ждём выхода и добиваем SIGKILL: при недоступном Telegram graceful shutdown
+# затягивается, и новый экземпляр без этого словил бы 409 Conflict
+for p in $(pgrep -f 'venv/bin/python main.py' 2>/dev/null); do kill "$p" 2>/dev/null; done
+for i in $(seq 1 15); do
+  [ -z "$(pgrep -f 'venv/bin/python main.py' 2>/dev/null)" ] && break
+  sleep 1
+done
+for p in $(pgrep -f 'venv/bin/python main.py' 2>/dev/null); do kill -9 "$p" 2>/dev/null; done
 rm -f "$APP/bot-debian.pid"
 bash "$APP/start-bot-debian.sh" >/dev/null 2>&1 || die start-bot
 log dep-03-restarted
@@ -68,4 +88,5 @@ if curl -sf --max-time 8 -o /dev/null https://api.telegram.org/; then
 else
   log dep-05-net-bad
 fi
+rm -f /sdcard/Download/deploy-lock
 log DONE

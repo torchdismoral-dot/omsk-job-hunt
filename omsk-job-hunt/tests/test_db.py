@@ -3,6 +3,19 @@ import json
 from jobhunt.normalize import Vacancy
 
 
+def test_file_db_uses_wal_and_busy_timeout(tmp_path):
+    """На телефоне-сервере читатели (watchdog, бэкап) работают рядом с ботом:
+    WAL не блокирует запись при чтении и переживает внезапное обесточивание."""
+    db = DB(tmp_path / "wal.db")
+    try:
+        mode = db.conn.execute("PRAGMA journal_mode").fetchone()[0]
+        timeout = db.conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    finally:
+        db.close()
+    assert mode == "wal"
+    assert timeout >= 5000
+
+
 def V(key="superjob:1", **kw):
     base = dict(
         key=key,

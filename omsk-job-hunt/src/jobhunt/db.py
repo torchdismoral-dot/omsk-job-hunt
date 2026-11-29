@@ -129,6 +129,10 @@ class DB:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(self.path)
         self.conn.row_factory = sqlite3.Row
+        # WAL: база переживает внезапное обесточивание, а читатели (watchdog,
+        # бэкап) не блокируют запись — критично для телефона-сервера.
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.executescript(SCHEMA)
         self._migrate()
         self.conn.commit()

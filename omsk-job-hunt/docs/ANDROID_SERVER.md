@@ -102,6 +102,28 @@ powershell -ExecutionPolicy Bypass -File scripts\phone\deploy.ps1 -Message "по
 экран и Termux на переднем плане). Полный уход от него — через Termux
 RUN_COMMAND intent (`allow-external-apps=true`), это бэклог M12.1.
 
+## Watchdog и бэкапы
+
+- `watchdog.sh` — демон живучести: цикл 5 минут, лог
+  `/sdcard/Download/jobhunt-watchdog.log` (pid бота или DEAD, заряд и
+  температура батареи, MemAvailable). Бот мёртв → перезапуск через
+  `start-bot-debian.sh`; две неудачи подряд → сообщение админу через бота
+  (нужны `BOT_TOKEN` и `ADMIN_ID` в гостевом `.env`). Ручная проверка канала:
+  `bash ~/jobhunt-app/watchdog.sh --alert-test` (при недоступном Telegram
+  в лог уйдёт `alert-failed` — это штатно). Батарея на MIUI из Termux
+  недоступна (sysfs закрыт по правам) — в логе будет `bat ?% ?`; чтобы
+  цифры появились, поставь приложение Termux:API и пакет `termux-api`.
+- Watchdog пропускает циклы, пока свеж (`<10` мин) `/sdcard/Download/deploy-lock`:
+  деплой сам убивает и поднимает бота, второй экземпляр дал бы 409 Conflict.
+- `backup-db.sh` — ежедневный бэкап в 03:00 (дёргает watchdog) или вручную:
+  консистентный снимок `jobhunt.db` и `fsm.db` через sqlite backup API (не
+  мешает WAL и живому боту) → `/sdcard/Download/backup/`, ротация «7 последних»,
+  проверка `PRAGMA integrity_check` копии.
+- SQLite в `db.py` работает в WAL с `busy_timeout=5000`: база переживает
+  внезапное обесточивание, читатели не блокируют запись.
+- `deploy.sh` каждый деплой синхронизирует скрипты `~/jobhunt-app`
+  (`start-bot-debian.sh`, `watchdog.sh`, `backup-db.sh`), маркеры `dep-00b-*`.
+
 ## Ручной ввод (если input text не сработал)
 
 Открой Termux и вставь одну строку:
