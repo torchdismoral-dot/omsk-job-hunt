@@ -19,7 +19,7 @@ param(
     [switch]$Keep,            # не чистить /sdcard/jhtests после прогона
     [int]$TimeoutSec = 1800
 )
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"  # adb/shell прогресс в stderr не должен ронять скрипт: успех проверяем по маркерам и коду pytest
 . (Join-Path $PSScriptRoot "lib\common.ps1")
 
 $PhoneDir = $PSScriptRoot
@@ -35,14 +35,17 @@ Write-Host "== устройство: $Serial"
 Write-Host "== [1/4] кладу тесты и src на телефон"
 $null = Invoke-AdbShell -Serial $Serial -Cmd "rm -rf /sdcard/jhtests /sdcard/Download/test-filter"
 $null = Invoke-AdbShell -Serial $Serial -Cmd "mkdir -p /sdcard/jhtests"
-$null = Invoke-Adb -Serial $Serial push (Join-Path $RepoRoot "tests") /sdcard/jhtests/
-$null = Invoke-Adb -Serial $Serial push (Join-Path $RepoRoot "conftest.py") /sdcard/jhtests/
-$null = Invoke-Adb -Serial $Serial push (Join-Path $RepoRoot "pytest.ini") /sdcard/jhtests/
-$null = Invoke-Adb -Serial $Serial push (Join-Path $RepoRoot "src") /sdcard/jhtests/
+$ErrorActionPreference = 'Continue'  # adb push пишет прогресс в stderr
+Invoke-Adb -Serial $Serial push (Join-Path $RepoRoot "tests") /sdcard/jhtests/ 2>$null | Out-Null
+Invoke-Adb -Serial $Serial push (Join-Path $RepoRoot "conftest.py") /sdcard/jhtests/ 2>$null | Out-Null
+Invoke-Adb -Serial $Serial push (Join-Path $RepoRoot "pytest.ini") /sdcard/jhtests/ 2>$null | Out-Null
+Invoke-Adb -Serial $Serial push (Join-Path $RepoRoot "src") /sdcard/jhtests/ 2>$null | Out-Null
+Invoke-Adb -Serial $Serial push (Join-Path $RepoRoot "webapp-dist") /sdcard/jhtests/ 2>$null | Out-Null
+$ErrorActionPreference = 'Stop'
 if ($Filter) {
     $tmp = Join-Path $env:TEMP "test-filter.txt"
     Set-Content -Path $tmp -Value $Filter -Encoding ASCII -NoNewline
-    $null = Invoke-Adb -Serial $Serial push $tmp /sdcard/Download/test-filter
+    Invoke-Adb -Serial $Serial push $tmp /sdcard/Download/test-filter 2>$null | Out-Null
     Write-Host "   фильтр: -k $Filter"
 }
 
@@ -51,7 +54,7 @@ Write-LfFile ([IO.File]::ReadAllText((Join-Path $PhoneDir "test-remote.sh"))) (J
 Start-ArtifactServer -PhoneDir $PhoneDir -Port $Port -LogsDir $LogsDir
 Ensure-Reverse -Serial $Serial -Port $Port
 Remove-Item $ProgLog -ErrorAction SilentlyContinue
-$null = Invoke-Adb -Serial $Serial push (Join-Path $Payload "test.sh") /sdcard/Download/test-remote.sh
+Invoke-Adb -Serial $Serial push (Join-Path $Payload "test.sh") /sdcard/Download/test-remote.sh 2>$null | Out-Null
 Wake-Device -Serial $Serial
 Send-TermuxCommand -Serial $Serial -Line "bash /sdcard/Download/test-remote.sh"
 
@@ -64,7 +67,7 @@ $result = Wait-ProgressMarker -Path $ProgLog -TimeoutSec $TimeoutSec -OnSilence 
 Write-Host "== [4/4] отчёт"
 Restore-Ime -Serial $Serial
 $report = Join-Path $LogsDir ("tests-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
-$null = Invoke-Adb -Serial $Serial pull /sdcard/Download/tests.log $report
+Invoke-Adb -Serial $Serial pull /sdcard/Download/tests.log $report 2>$null | Out-Null
 Get-Content $report | Select-Object -Last 25 | ForEach-Object { Write-Host "   $_" }
 Write-Host "   отчёт: $report"
 if (-not $Keep) { $null = Invoke-AdbShell -Serial $Serial -Cmd "rm -rf /sdcard/jhtests /sdcard/Download/test-filter" }
