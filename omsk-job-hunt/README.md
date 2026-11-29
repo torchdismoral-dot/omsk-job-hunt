@@ -140,10 +140,20 @@ WEBAPP_PORT=8080 python main.py     # Windows: $env:WEBAPP_PORT=8080; python mai
 (CSP и прочие заголовки безопасности в формате статик-хостингов). Бэкенд для
 сохранения настроек не нужен: `sendData` идёт через Telegram прямо в бота.
 
-Деплой — Cloudflare Pages (или Netlify): подключить репозиторий, build command
-оставить пустым, output directory указать `webapp-dist`. Страница окажется в
-корне сайта, поэтому `WEBAPP_URL` = адрес сайта со слэшем на конце
-(например `https://omsk-job-hunt.pages.dev/`).
+Деплой — GitHub Pages в отдельном публичном репозитории
+`torchdismoral-dot/omsk-job-hunt-web` (основной репозиторий остаётся
+приватным): адрес `https://torchdismoral-dot.github.io/omsk-job-hunt-web/`,
+он же значение `WEBAPP_URL`. Публикация — одной командой: скрипт пересобирает
+`webapp-dist` и пушит его в web-репозиторий:
+
+```powershell
+powershell -File scripts/sync_webapp_web.ps1
+```
+
+Netlify (`omsk-job-hunt.netlify.app`) оставлен запасным зеркалом: бесплатный
+тариф Netlify внедряет в `index.html` свой бейдж-HUD, поэтому основным адресом
+он не стал. У GitHub Pages нет поддержки `_headers`: файл публикуется, но в
+заголовки ответа не превращается — CSP там держится только на совести статики.
 
 После правки фильтров или разметки папку пересобрать:
 
