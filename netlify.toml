@@ -5,3 +5,8 @@
   base = "omsk-job-hunt"
   publish = "webapp-dist"
   command = ""
+
+# Файлы уже готовы: минификация/переписывание Netlify только ломают
+# побайтовое равенство с webapp-dist и усложняют отладку CSP.
+[build.processing]
+  skip_processing = true
