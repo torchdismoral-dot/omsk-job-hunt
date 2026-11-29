@@ -81,6 +81,11 @@ powershell -ExecutionPolicy Bypass -File scripts\phone\test-on-phone.ps1  # те
 powershell -ExecutionPolicy Bypass -File scripts\phone\status.ps1         # диагностика
 ```
 
+Команды на телефон идут через очередь `jhq` (`adb push` → демон в Termux),
+поэтому экран может быть заблокирован, а раскладка клавиатуры не важна;
+`-LegacyInject` у `deploy.ps1`/`test-on-phone.ps1` возвращает старый ввод
+строки через `input text`.
+
 ## Переменные окружения
 
 | Переменная        | По умолчанию  | Назначение                                  |

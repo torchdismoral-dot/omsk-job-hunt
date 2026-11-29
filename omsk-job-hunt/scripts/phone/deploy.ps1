@@ -20,7 +20,8 @@ param(
     [string]$Message = "",
     [switch]$SkipTests,   # не гонять pytest на ПК перед отправкой
     [switch]$Restart,     # код не менялся: только перезапуск бота на телефоне
-    [switch]$NoType       # не инжектить: напечатать строку для ручного ввода
+    [switch]$NoType,      # не отправлять: напечатать строку для ручного ввода
+    [switch]$LegacyInject # транспорт до M12.1: печатать строку через input text
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib\common.ps1")
@@ -77,29 +78,40 @@ foreach ($s in "start-bot-debian.sh", "watchdog.sh", "backup-db.sh") {
     $null = Invoke-Adb -Serial $Serial push (Join-Path $Payload $s) "/sdcard/Download/$s"
 }
 
-# ---- 4. одна строка в Termux -----------------------------------------------
+# ---- 4. команда на телефон ---------------------------------------------------
+# Транспорт по умолчанию — очередь jhq (M12.1): не нужны IME, фокус Termux и
+# разблокированный экран. -LegacyInject возвращает печать строки через input text.
 Write-Host "== [4/5] команда в Termux"
+$taskName = ""
 if ($NoType) {
     Write-Host "   введи в Termux вручную: bash /sdcard/Download/deploy.sh"
 } else {
-    Wake-Device -Serial $Serial
-    Send-TermuxCommand -Serial $Serial -Line "bash /sdcard/Download/deploy.sh"
+    $taskName = Invoke-PhoneLine -Serial $Serial -PhoneDir $PhoneDir -Label "deploy" `
+        -Line "bash /sdcard/Download/deploy.sh" -Legacy:$LegacyInject
 }
 
 # ---- 5. прогресс и финальные проверки --------------------------------------
 Write-Host "== [5/5] прогресс (маркеры dep-*)"
 $result = Wait-ProgressMarker -Path $ProgLog -TimeoutSec $TimeoutSec -OnSilence {
-    Write-Warning "60 секунд тишины — повторяю ввод (экран разблокирован, Termux спереди?)"
-    Send-TermuxCommand -Serial $Serial -Line "bash /sdcard/Download/deploy.sh"
+    Write-Warning "60 секунд тишины — повторяю отправку (демон очереди жив? см. status.ps1)"
+    $null = Invoke-PhoneLine -Serial $Serial -PhoneDir $PhoneDir -Label "deploy-retry" `
+        -Line "bash /sdcard/Download/deploy.sh" -Legacy:$LegacyInject
 }
 $botTail = Invoke-AdbShell -Serial $Serial -Cmd "tail -n 12 /sdcard/Download/jobhunt-bot.log"
-Restore-Ime -Serial $Serial
+if ($LegacyInject) { Restore-Ime -Serial $Serial }   # очередь IME не трогает
 if ($result -ne "done") {
     $shot = Save-Screenshot -Serial $Serial -Dest (Join-Path $LogsDir ("deploy-fail-{0:yyyyMMdd-HHmmss}.png" -f (Get-Date)))
     Write-Warning "Деплой не завершился ($result). Скриншот: $shot"
     Write-Warning "Хвост лога бота:"
     $botTail -split "`n" | ForEach-Object { Write-Warning "   $_" }
-    Write-Warning "Если тишина: экран должен быть разблокирован, Termux на переднем плане; строка: bash /sdcard/Download/deploy.sh"
+    $qs = Get-QueueState -Serial $Serial
+    Write-Warning ("Очередь: installed={0} alive={1} pid={2} heartbeat={3} с, ждёт {4}, исполняется {5}" -f `
+        $qs.Installed, $qs.Alive, $qs.Pid, $qs.HeartbeatAge, $qs.Pending, $qs.Running)
+    if ($taskName -and $taskName -ne "legacy") {
+        $tl = Wait-PhoneResult -Serial $Serial -Name $taskName -TimeoutSec 5 -DestDir $LogsDir
+        Write-Warning "Задача очереди: код=$($tl.Code), лог: $($tl.Log)"
+    }
+    Write-Warning "Ручной запуск в Termux: bash /sdcard/Download/deploy.sh (или deploy.ps1 -LegacyInject)"
     exit 1
 }
 $procs = Invoke-AdbShell -Serial $Serial -Cmd "ps -A | grep python"

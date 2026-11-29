@@ -48,6 +48,31 @@ if (Test-Path $ProgLog) {
     Get-Content $ProgLog | Select-Object -Last 15
 }
 
+Write-Host "== очередь команд jhq (транспорт deploy/test, M12.1):"
+$qraw = (& $ADB -s $Serial shell 'Q=/sdcard/Download/jhq; echo "installed=$(test -d $Q/done && echo 1 || echo 0)"; echo "hb=$(cat $Q/heartbeat 2>/dev/null)"; echo "now=$(date +%s)"; echo "pid=$(cat $Q/daemon.pid 2>/dev/null)"; echo "pending=$(ls -1 $Q/incoming 2>/dev/null | wc -l)"; echo "running=$(ls -1 $Q/running 2>/dev/null | wc -l)"; echo "done=$(ls -1 $Q/done 2>/dev/null | wc -l)"; echo "lock=$(test -f /sdcard/Download/deploy-lock && echo yes || echo no)"') -join "`n"
+$hv = @{}
+foreach ($l in ($qraw -split "`r?`n")) { if ($l -match '^\s*([a-z]+)=(.*)$') { $hv[$Matches[1]] = $Matches[2].Trim() } }
+if ($hv['installed'] -eq '1') {
+    $age = -1
+    if ($hv['hb'] -match '^\d+$' -and $hv['now'] -match '^\d+$') { $age = [long]$hv['now'] - [long]$hv['hb'] }
+    $aliveTxt = if ($age -ge 0 -and $age -le 10) { 'ЖИВ' } else { 'МЁРТВ (демон не пишет heartbeat)' }
+    Write-Host ("   демон pid={0}, heartbeat {1} с назад -> {2}" -f $hv['pid'], $age, $aliveTxt)
+    Write-Host ("   в очереди: ждёт {0}, исполняется {1}, всего задач {2}; deploy-lock: {3}" -f $hv['pending'], $hv['running'], $hv['done'], $hv['lock'])
+    # имена задач и их коды читаем по отдельности: adb shell съедает вложенные
+    # кавычки, а ">" в строке устройства превратился бы в редирект
+    $names = ((& $ADB -s $Serial shell 'ls -1t /sdcard/Download/jhq/done 2>/dev/null | head -3') -join "`n") -split "`r?`n" | Where-Object { $_.Trim() }
+    if ($names) {
+        Write-Host "   последние задачи:"
+        foreach ($n in $names) {
+            $n = $n.Trim()
+            $code = ((& $ADB -s $Serial shell "cat /sdcard/Download/jhq/done/$n") -join '').Trim()
+            Write-Host "     $n -> code $code"
+        }
+    }
+} else {
+    Write-Host "   не установлена — deploy.ps1/test-on-phone.ps1 поставят сами (Ensure-QueueDaemon)"
+}
+
 Write-Host "== watchdog (последние 5 строк):"
 (& $ADB -s $Serial shell "tail -n 5 /sdcard/Download/jobhunt-watchdog.log 2>/dev/null") -join "`n"
 

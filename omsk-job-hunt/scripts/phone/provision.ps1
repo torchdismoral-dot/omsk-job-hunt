@@ -58,7 +58,7 @@ $state = (AdbSerial get-state 2>$null | Out-String).Trim()
 if ($state -ne "device") { throw "Устройство $Serial не отвечает (get-state: '$state')." }
 
 # ---------------------------------------------------------------- фаза 0: preflight (только чтение)
-Write-Host "== [0/6] preflight"
+Write-Host "== [0/7] preflight"
 $abi  = (AdbShell "getprop ro.product.cpu.abi").Trim()
 $sdk  = [int](AdbShell "getprop ro.build.version.sdk").Trim()
 $rel  = (AdbShell "getprop ro.build.version.release").Trim()
@@ -93,7 +93,7 @@ if ($wake -notmatch 'mWakefulness=Awake') {
 }
 
 # ---------------------------------------------------------------- фаза 1: APK
-Write-Host "== [1/6] установка Termux + Termux:Boot"
+Write-Host "== [1/7] установка Termux + Termux:Boot"
 $apks = @(
     @{ Name = "com.termux_1002.apk";      Urls = @(
         "https://f-droid.org/repo/com.termux_1002.apk",
@@ -132,7 +132,7 @@ if ($SkipInstall -and $installed -match 'package:com\.termux$') {
 }
 
 # ---------------------------------------------------------------- фаза 2: запуск Termux
-Write-Host "== [2/6] запуск Termux"
+Write-Host "== [2/7] запуск Termux"
 $null = AdbShell "am start --user 0 -n com.termux/.app.TermuxActivity"
 Start-Sleep -Seconds 2
 # Termux:Boot надо открыть один раз, чтобы зарегистрировался BootReceiver
@@ -146,7 +146,7 @@ Write-Host "   скриншот: $shot"
 
 # ---------------------------------------------------------------- фаза 3: настройки Android
 if (-not $SkipSettings) {
-    Write-Host "== [3/6] настройки Android (фон, doze, экран)"
+    Write-Host "== [3/7] настройки Android (фон, doze, экран)"
     $settings = @(
         'svc power stayon usb',
         'settings put global wifi_sleep_policy 2',
@@ -168,7 +168,7 @@ if (-not $SkipSettings) {
         $r = AdbShell $s
         if ($r) { Write-Host "   $s -> $($r.Trim())" } else { Write-Host "   $s -> ok" }
     }
-} else { Write-Host "== [3/6] -SkipSettings: пропускаю" }
+} else { Write-Host "== [3/7] -SkipSettings: пропускаю" }
 
 # Wi-Fi нужен с этого момента: телефон начнёт качать пакеты и артефакты
 if (-not $wifiOk) {
@@ -179,7 +179,7 @@ if (-not $wifiOk) {
 }
 
 # ---------------------------------------------------------------- фаза 4: payload + сервер + reverse
-Write-Host "== [4/6] payload, serve.py, adb reverse"
+Write-Host "== [4/7] payload, serve.py, adb reverse"
 
 # архив кода (bsdtar есть в Windows 10+)
 $appTar = Join-Path $Payload "app.tar.gz"
@@ -255,14 +255,15 @@ $null = AdbSerial reverse "tcp:$Port" "tcp:$Port"
 Write-Host "   adb reverse tcp:$Port -> tcp:$Port"
 
 
-# ---------------------------------------------------------------- фаза 5: ввод одной строки
-$line = "pkg i -y curl; curl -s http://127.0.0.1:$Port/n.sh -o n.sh; bash n.sh"
-# Жертвенный префикс: Termux иногда съедает первый символ инжекта; "X;" делает
-# потерю безвредной (X не найдётся, остальное выполнится), а без потери всё тоже работает.
-$escaped = ("X;" + $line) -replace ' ', '%s'
-if (-not $NoType) {
-    Write-Host "== [5/6] ввод команды в Termux"
-    # IME коверкает инжект текста (съедает/добавляет символы) — гасим известные на время ввода
+# ---------------------------------------------------------------- инжект строки
+function Inject-Line {
+    <# Печатает строку в Termux через input text. IME коверкает текст (съедает и
+       добавляет символы), поэтому гасим Gboard и Voice Input на время ввода;
+       клавиатуру возвращаем в фазе «финал». Жертвенный префикс "X;" делает
+       потерю первого символа (MIUI) безвредной. Инжект нужен ТОЛЬКО для
+       бутстрапа: после установки очереди deploy/test работают без него. #>
+    param([string]$Text)
+    $esc = ("X;" + $Text) -replace ' ', '%s'
     $null = AdbShell "ime disable com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
     $null = AdbShell "ime disable com.google.android.googlequicksearchbox/com.google.android.voicesearch.ime.VoiceInputMethodService"
     $null = AdbShell "am start --user 0 -n com.termux/.app.TermuxActivity"
@@ -275,17 +276,24 @@ if (-not $NoType) {
         $null = AdbShell "input tap $([int]($w/2)) $([int]($h*0.35))"   # фокус в терминал ВЫШЕ клавиатуры
         Start-Sleep -Milliseconds 500
     }
-    $null = AdbSerial shell "input text '$escaped'"
+    $null = AdbSerial shell "input text '$esc'"
     Start-Sleep -Milliseconds 300
     $null = AdbSerial shell input keyevent 66   # ENTER
-    Write-Host "   ввёл: $line"
+    Write-Host "   ввёл: $Text"
+}
+
+# ---------------------------------------------------------------- фаза 5: ввод одной строки
+$line = "pkg i -y curl; curl -s http://127.0.0.1:$Port/n.sh -o n.sh; bash n.sh"
+if (-not $NoType) {
+    Write-Host "== [5/7] ввод команды в Termux"
+    Inject-Line -Text $line
 } else {
-    Write-Host "== [5/6] -NoType: введи в терминал Termux вручную:"
+    Write-Host "== [5/7] -NoType: введи в терминал Termux вручную:"
     Write-Host "   $line"
 }
 
 # ---------------------------------------------------------------- фаза 6: мониторинг
-Write-Host "== [6/6] мониторинг прогресса (лог: $ProgLog)"
+Write-Host "== [6/7] мониторинг прогресса (лог: $ProgLog)"
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
 $start = Get-Date
 $seen = 0
@@ -305,16 +313,40 @@ while ((Get-Date) -lt $deadline) {
         # минута тишины: команда могла не дойти (фокус, keyguard) — пробуем ещё раз
         $retried = $true
         Write-Warning "60 секунд тишины — повторяю ввод (экран должен быть разблокирован, Termux на переднем плане)"
-        $null = AdbShell "am start --user 0 -n com.termux/.app.TermuxActivity"
-        Start-Sleep -Seconds 2
-        $null = AdbSerial shell "input text '$escaped'"
-        $null = AdbSerial shell input keyevent 66
+        Inject-Line -Text $line
     }
     Start-Sleep -Seconds 5
 }
 if ($seen -eq 0) {
     Write-Warning "Прогресса нет. Смотри скриншот в $LogsDir; строка для ручного ввода:"
     Write-Warning "   $line"
+}
+
+# ---------------------------------------------------------------- фаза 7: очередь команд (M12.1)
+# Ставим демон очереди jhq: дальше deploy.ps1 и test-on-phone.ps1 отправляют
+# команды через adb push, без input text (экран, фокус Termux и IME не нужны).
+Write-Host "== [7/7] очередь команд jhq"
+foreach ($f in "jhq-daemon.sh", "install-queue.sh") {
+    Write-LfFile ([IO.File]::ReadAllText((Join-Path $PhoneDir $f))) (Join-Path $Payload $f)
+    $null = AdbSerial push (Join-Path $Payload $f) "/sdcard/Download/$f"
+}
+if (-not $NoType) {
+    Inject-Line -Text "bash /sdcard/Download/install-queue.sh"
+} else {
+    Write-Host "   введи в Termux вручную: bash /sdcard/Download/install-queue.sh"
+}
+$hbOk = $false
+for ($i = 0; $i -lt 15; $i++) {
+    Start-Sleep -Seconds 2
+    $hb  = (AdbShell "cat /sdcard/Download/jhq/heartbeat 2>/dev/null").Trim()
+    $now = (AdbShell "date +%s").Trim()
+    if ($hb -match '^\d+$' -and $now -match '^\d+$' -and (([long]$now - [long]$hb) -le 10)) { $hbOk = $true; break }
+}
+if ($hbOk) {
+    $qpid = (AdbShell "cat /sdcard/Download/jhq/daemon.pid 2>/dev/null").Trim()
+    Write-Host "   очередь жива: heartbeat свежий, демон pid=$qpid"
+} else {
+    Write-Warning "Демон очереди не поднялся — см. /sdcard/Download/jhq-install.txt и /sdcard/Download/jhq/daemon.log"
 }
 
 # финальные проверки

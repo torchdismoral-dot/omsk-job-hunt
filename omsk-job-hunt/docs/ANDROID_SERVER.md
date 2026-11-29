@@ -19,7 +19,7 @@ provision.ps1                             Termux
   ◄── GET /log/<шаг> ───────────────────       ├ setup-container.sh: apt(mephi), venv py3.11,
   └─ читает logs/progress.log + скриншоты         pip install, ~/jobhunt-data
                                                 └ ~/.termux/boot/start-bot-debian.sh
-                                                   (автозапуск после ребута)
+                                                   (бот) и 30-jhq-daemon.sh (очередь)
 ```
 
 - `serve.py` слушает только 127.0.0.1; телефон приходит на него через
@@ -30,10 +30,15 @@ provision.ps1                             Termux
   ghcr.io, откуда proot-distro качает рутфсы, из РФ недоступен.
 - Базы `jobhunt.db`/`fsm.db` кладутся в `~/jobhunt-data` (в госте —
   `/root/jobhunt-data`). Setup **не перезаписывает** их при повторных запусках.
-- `WEBAPP_ENABLED=0` в phone-`.env`: Mini App шторка отключена, т.к. публичного
-  HTTPS-адреса у телефона нет (см. `src/jobhunt/config.py::parse_webapp`).
+- `WEBAPP_ENABLED=0` в phone-`.env`: локальный HTTP-сервер шторки выключен
+  (публичного HTTPS-адреса у телефона нет), зато `WEBAPP_URL` смотрит на статику
+  GitHub Pages — бот показывает кнопку с `WebAppInfo` и открывает её в Telegram
+  (см. `src/jobhunt/config.py::parse_webapp`).
 - `requirements.txt` держит `aiogram>=3.20,<3.32`: с 3.32 `rich_text_union`
   не импортируется на python 3.11 (unhashable FailFast в typing.Union).
+- Команды на телефон после провижининга идут через очередь `jhq`
+  (`adb push` → демон `~/jhq-daemon.sh`), а не `input text`: разблокированный
+  экран, фокус Termux и погашенная IME больше не нужны.
 
 ## Быстрый старт
 
@@ -70,6 +75,8 @@ provision.ps1                             Termux
 | Перезапустить бота без нового кода | `powershell -File scripts\phone\deploy.ps1 -Restart` |
 | Прогнать тесты в прод-среде (py3.11) | `powershell -File scripts\phone\test-on-phone.ps1` (или `-Filter "webapp"`) |
 | Лог бота | `status.ps1` или в Termux: `tail -f ~/debian-rootfs/root/jobhunt/bot.log` |
+| Состояние очереди команд | `status.ps1` (секция «очередь команд jhq») |
+| Одноразовая команда на телефон | `. scripts\phone\lib\common.ps1; Send-PhoneCommand -Serial (Resolve-Serial) -Line '...'` |
 
 ## Деплой и тесты одной командой
 
@@ -81,7 +88,7 @@ powershell -ExecutionPolicy Bypass -File scripts\phone\deploy.ps1 -Message "по
 
 Что происходит: тесты на ПК (красное не уезжает) → `payload/deploy.tar.gz`
 (`src/`, `main.py`, `config.yaml`, `requirements.txt`, без `__pycache__`) →
-`serve.py` + `adb reverse` → пуш `deploy.sh` → одна строка в Termux → телефон
+`serve.py` + `adb reverse` → пуш `deploy.sh` → команда через очередь `jhq` → телефон
 сам тянет архив, распаковывает поверх `/root/jobhunt`, при изменении
 `requirements.txt` ставит зависимости в venv, перезапускает бота и докладывает
 маркерами `dep-00…dep-05, DONE` в `logs/progress.log`. Успех = «Start polling»
@@ -92,15 +99,67 @@ powershell -ExecutionPolicy Bypass -File scripts\phone\deploy.ps1 -Message "по
 - `-Restart` — только перезапуск: маркер `/sdcard/Download/deploy-restart`,
   архив не собирается и не тянется.
 - `-SkipTests`, `-NoType`, `-TimeoutSec` — как в `provision.ps1`.
-- Минута тишины после ввода = инжект не дошёл: скрипт повторяет ввод один раз.
+- Минута тишины = команда не дошла (демон очереди умер): скрипт повторяет отправку один раз.
 - `test-on-phone.ps1` гоняет pytest ВНУТРИ гостя (python 3.11 + боевой aiogram):
-  кладёт `tests/`, `conftest.py`, `pytest.ini` и `src/` в `/sdcard/jhtests`
-  (`src/` обязателен: тест шторки ищет статику относительно корня тестов),
-  отчёт уезжает в `scripts/phone/logs/tests-<время>.log`.
+  кладёт `tests/`, `conftest.py`, `pytest.ini`, `src/` и `webapp-dist/` в
+  `/sdcard/jhtests` (`src/` обязателен: тест шторки ищет статику относительно
+  корня тестов; `webapp-dist/` — тесты свежести собранной шторки), отчёт
+  уезжает в `scripts/phone/logs/tests-<время>.log`.
 
-Инжект `input text` остаётся самым хрупким звеном (нужен разблокированный
-экран и Termux на переднем плане). Полный уход от него — через Termux
-RUN_COMMAND intent (`allow-external-apps=true`), это бэклог M12.1.
+## Очередь команд jhq (транспорт без input text, M12.1)
+
+`input text` был самым хрупким звеном: нужны разблокированный экран, Termux на
+переднем плане и погашенная IME. Теперь команды ходят через очередь:
+
+1. ПК пушит скрипт в `/sdcard/Download/jhq/incoming/<время>-<метка>.sh`;
+2. демон `~/jhq-daemon.sh` (Termux) забирает его: ждёт, пока размер файла
+   перестанет меняться (`adb push` не атомарен), и делает `mv` в `running/`;
+3. исполняет, пишет stdout+stderr в `jhq/logs/<имя>.log`, код выхода — в
+   `jhq/done/<имя>.rc`;
+4. ПК либо ждёт `.rc` (`Wait-PhoneResult`), либо — как в `deploy.ps1` и
+   `test-on-phone.ps1` — следит за бизнес-маркерами `dep-*`/`t-*` в
+   `logs/progress.log`.
+
+Плюсы: экран может быть погашен и заблокирован, IME не трогается, код выхода
+задачи виден явно. Демон стартует из `~/.termux/boot/30-jhq-daemon.sh`
+(проверено перезагрузкой), раз в 2 с пишет `jhq/heartbeat`, сам режет свой лог
+до 512 КБ и чистит `done/`+`logs/` старше 7 дней. Задачи, оставшиеся в
+`running/` от умершего демона, при старте помечаются `rc=137` и уносятся в
+`logs/<имя>.aborted.sh` — повторно они не исполняются (деплой или pytest
+небезопасно запускать дважды).
+
+Обновление самого демона: положи новый `jhq-daemon.sh` в `~/` и создай метку
+`/sdcard/Download/jhq/restart` — демон сделает `exec` сам, pid и pid-файл
+сохранятся. Убивать его из задачи очереди не надо: bash откладывает ловушку
+TERM до конца дочерней задачи, и старый экземпляр успеет стереть pid нового.
+
+Функции в `scripts/phone/lib/common.ps1`:
+
+| Функция | Назначение |
+|---|---|
+| `Get-QueueState` | installed / alive / pid / возраст heartbeat / глубина очереди |
+| `Ensure-QueueDaemon` | поставить или поднять демон (единственное место с `input text`) |
+| `Submit-PhoneScript`, `Submit-PhoneCommand` | отправить файл или одну строку |
+| `Wait-PhoneResult` | дождаться `.rc` и забрать лог задачи |
+| `Send-PhoneCommand` | отправить строку и дождаться кода выхода |
+| `Invoke-PhoneLine` | единая точка: очередь, а `-Legacy` — старый инжект |
+
+Одноразовая команда с ПК:
+
+```powershell
+. scripts\phone\lib\common.ps1
+$s = Resolve-Serial
+Send-PhoneCommand -Serial $s -Line 'tail -n 5 /sdcard/Download/jobhunt-bot.log' -DestDir scripts\phone\logs
+```
+
+Почему не Termux `RUN_COMMAND` (проверено: Redmi 8, Android 10, Termux 0.118.3):
+`allow-external-apps=true` в `~/.termux/termux.properties` уже стоял, сервис
+`com.termux/.app.RunCommandService` на месте, но intent от adb не проходит —
+`Permission Denial: ... uid=2000 requires com.termux.permission.RUN_COMMAND`,
+а `pm grant com.android.shell com.termux.permission.RUN_COMMAND` отвечает
+`SecurityException: Package com.android.shell has not requested permission`
+(разрешение `prot=dangerous`: без root или вспомогательного APK его не выдать).
+Ключ `-LegacyInject` у `deploy.ps1`/`test-on-phone.ps1` возвращает старый путь.
 
 ## Watchdog и бэкапы
 
@@ -115,6 +174,9 @@ RUN_COMMAND intent (`allow-external-apps=true`), это бэклог M12.1.
   цифры появились, поставь приложение Termux:API и пакет `termux-api`.
 - Watchdog пропускает циклы, пока свеж (`<10` мин) `/sdcard/Download/deploy-lock`:
   деплой сам убивает и поднимает бота, второй экземпляр дал бы 409 Conflict.
+- Watchdog следит и за демоном очереди (M12.1): `jhq/heartbeat` старше 5 минут →
+  поднимает `~/jhq-daemon.sh`, две неудачи подряд → алерт админу. Без очереди
+  деплой и тесты с ПК снова уперлись бы в `input text`.
 - `backup-db.sh` — ежедневный бэкап в 03:00 (дёргает watchdog) или вручную:
   консистентный снимок `jobhunt.db` и `fsm.db` через sqlite backup API (не
   мешает WAL и живому боту) → `/sdcard/Download/backup/`, ротация «7 последних»,
@@ -157,6 +219,10 @@ pkg i -y curl; curl -s http://127.0.0.1:8765/n.sh -o n.sh; bash n.sh
 | Бот есть, но 409 Conflict в логе | Одновременно работает копия на Amvera — останови контейнер там |
 | «Telegram недоступен» в логе бота, остальные сайты открываются | Провайдер режет `api.telegram.org` по всей сети: проверь с ПК `curl https://api.telegram.org/`. Бот ретраит сам и оживает без вмешательства; деплой в этом случае печатает маркер `dep-05-net-bad` и предупреждение |
 | `phantom process` убивает бота (Android 12+) | `adb shell settings put global settings_enable_monitor_phantom_procs false` + `device_config` (provision делает сам) |
+| `deploy.ps1`/`test-on-phone.ps1` остановились после отправки, маркеров нет | Демон очереди умер: `status.ps1` покажет возраст heartbeat. Лечение: скрипты сами зовут `Ensure-QueueDaemon`, либо в Termux `nohup ~/jhq-daemon.sh >>/sdcard/Download/jhq/daemon.log 2>&1 &` |
+| Задача надолго осталась в `jhq/running/` | Демон однопоточный: он занят предыдущей задачей (долгий pytest или pip). Просто подожди |
+| `Permission Denial ... RUN_COMMAND` в logcat | Штатно: adb-shell (uid 2000) не может слать Termux `RUN_COMMAND` — поэтому и сделана очередь `jhq` |
+| PowerShell-скрипт молча обрывается на `adb push ... 2>$null` | При `$ErrorActionPreference='Stop'` PS-редирект stderr нативной команды становится терминирующей ошибкой `NativeCommandError`. `common.ps1` больше не перетирает EAP вызывающего скрипта, а функции очереди ставят `Continue` в своей области |
 
 ## Что где лежит
 
@@ -166,4 +232,8 @@ pkg i -y curl; curl -s http://127.0.0.1:8765/n.sh -o n.sh; bash n.sh
 - Телефон (Termux): `~/jobhunt-app/` — артефакты и pid, `~/jobhunt-data/` — базы,
   `~/debian-rootfs/` — корень Debian, внутри него `/root/jobhunt/` — код, venv,
   `.env`, `bot.log`; `~/enter-debian.sh` — вход в proot,
-  `~/.termux/boot/start-bot-debian.sh` — автозапуск, `~/backup/` — локальные бэкапы.
+  `~/.termux/boot/start-bot-debian.sh` — автозапуск бота,
+  `~/.termux/boot/30-jhq-daemon.sh` + `~/jhq-daemon.sh` — автозапуск и демон
+  очереди команд, `/sdcard/Download/jhq/{incoming,running,done,logs}` +
+  `heartbeat`, `daemon.pid`, `daemon.log` — транспорт и диагностика очереди,
+  `~/backup/` — локальные бэкапы.

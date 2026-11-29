@@ -3,7 +3,8 @@
 #   - пишет телеметрию (pid бота, батарея, память) в /sdcard/Download/jobhunt-watchdog.log;
 #   - бот мёртв → перезапускает start-bot-debian.sh; две неудачи подряд → алерт админу;
 #   - в 03 часа раз в сутки дёргает backup-db.sh;
-#   - не мешает деплою: пропускает цикл при свежем /sdcard/Download/deploy-lock.
+#   - не мешает деплою: пропускает цикл при свежем /sdcard/Download/deploy-lock;
+#   - следит за демоном очереди команд jhq (M12.1): heartbeat протух — поднимает.
 # Запуск: из start-bot-debian.sh (setsid nohup) — переживает перезагрузку
 # через ~/.termux/boot. Ручная проверка алерта: bash watchdog.sh --alert-test
 set -u
@@ -13,6 +14,7 @@ LOCK=/sdcard/Download/deploy-lock
 LOG=/sdcard/Download/jobhunt-watchdog.log
 INTERVAL=300
 FAILS=0
+QFAILS=0
 
 battery() {
   local cap temp
@@ -33,6 +35,23 @@ battery() {
 }
 
 bot_pid() { pgrep -f 'venv/bin/python main.py' | head -1; }
+
+# --- очередь команд jhq (M12.1): без неё deploy/test с ПК упрутся в input text
+queue_hb_age() {  # возраст heartbeat демона в секундах; -1, если очереди нет
+  local hb now
+  [ -d /sdcard/Download/jhq ] || { echo -1; return; }
+  hb=$(cat /sdcard/Download/jhq/heartbeat 2>/dev/null || echo "")
+  case "$hb" in ''|*[!0-9]*) echo -1; return ;; esac
+  now=$(date +%s)
+  echo $(( now - hb ))
+}
+
+revive_queue() {  # поднять демон очереди; успех = свежий heartbeat
+  [ -x "$HOME/jhq-daemon.sh" ] || return 1
+  nohup "$HOME/jhq-daemon.sh" >>/sdcard/Download/jhq/daemon.log 2>&1 &
+  sleep 3
+  [ "$(queue_hb_age)" -le 10 ]
+}
 
 alert() {  # $1 — текст; best effort: Telegram может быть недоступен
   local env_file="$HOME/debian-rootfs/root/jobhunt/.env" token admin code
@@ -89,6 +108,21 @@ while true; do
       echo "$now revive-failed (start-bot exit $?)"
       [ "$FAILS" -ge 2 ] && alert "[jobhunt-watchdog] бот не поднимается ($FAILS попыток подряд). $(battery), mem $mem"
     fi
+  fi
+  # очередь команд jhq (M12.1): heartbeat старше 5 минут — демон умер, и deploy
+  # с ПК снова упрутся в input text. Поднимаем; две неудачи подряд — алерт.
+  qage=$(queue_hb_age)
+  if [ "$qage" -ge 0 ] && [ "$qage" -gt 300 ]; then
+    QFAILS=$((QFAILS + 1))
+    echo "$now queue-stale (${qage}s, попытка $QFAILS): поднимаю демон очереди"
+    if revive_queue; then
+      echo "$now queue-revived"; QFAILS=0
+    else
+      echo "$now queue-revive-failed"
+      [ "$QFAILS" -ge 2 ] && alert "[jobhunt-watchdog] демон очереди команд не поднимается ($QFAILS попыток подряд)"
+    fi
+  elif [ "$qage" -ge 0 ]; then
+    QFAILS=0
   fi
   # суточный бэкап в 03 часа, если сегодня ещё не делали
   if [ "$(date +%H)" = 03 ] && [ ! -f "/sdcard/Download/backup/jobhunt-$(date +%Y%m%d).db" ]; then

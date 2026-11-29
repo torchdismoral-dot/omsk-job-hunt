@@ -1,0 +1,3 @@
+# Bash-скрипты уезжают на Android (Termux/Debian) и исполняются там: CRLF
+# ломает shebang и добавляет \r в аргументы. Держим LF в рабочем каталоге.
+*.sh text eol=lf
