@@ -49,6 +49,12 @@ log step-03-debian-installed
 proot-distro login debian -- bash /root/jobhunt-app/setup-container.sh || die container-setup
 log step-04-container-ready
 
+# сеть гостя: без single-request-reopen и приоритета IPv4 каждый запрос бота
+# висит 5-10 с, а повторные getUpdates дают 409 (см. docs/ANDROID_SERVER.md)
+fetch "$BASE/fix-guest-network.sh" "$APP/fix-guest-network.sh" || die download-fix-net
+bash "$APP/fix-guest-network.sh" || die fix-guest-network
+log step-04b-guest-network-fixed
+
 mkdir -p "$HOME/.termux/boot"
 cp "$APP/start-bot.sh" "$HOME/.termux/boot/start-bot.sh"
 chmod +x "$HOME/.termux/boot/start-bot.sh"

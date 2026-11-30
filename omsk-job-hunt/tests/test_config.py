@@ -1,8 +1,9 @@
+import logging
 import pathlib
 
 import pytest
 
-from jobhunt.config import load_config
+from jobhunt.config import Settings, load_config, normalize_api_base, parse_seconds
 
 REPO_CONFIG = pathlib.Path(__file__).resolve().parents[1] / "config.yaml"
 
@@ -27,9 +28,12 @@ webapp:
 
 @pytest.fixture(autouse=True)
 def clean_webapp_env(monkeypatch):
-    """WEBAPP_URL/WEBAPP_ENABLED перекрывают файл: тесты не должны зависеть от окружения хоста."""
+    """WEBAPP_URL/WEBAPP_ENABLED и тюнинг polling перекрывают файл: тесты не зависят от окружения хоста."""
     monkeypatch.delenv("WEBAPP_URL", raising=False)
     monkeypatch.delenv("WEBAPP_ENABLED", raising=False)
+    monkeypatch.delenv("TELEGRAM_PROXY", raising=False)
+    monkeypatch.delenv("TELEGRAM_POLLING_TIMEOUT", raising=False)
+    monkeypatch.delenv("TELEGRAM_POLL_DELAY", raising=False)
 
 
 def write_config(tmp_path, text):
@@ -141,3 +145,63 @@ def test_shipped_config_enables_webapp():
     assert settings.webapp.enabled is True
     assert settings.webapp.port == 80
     assert settings.webapp.path == "/miniapp/"
+
+
+# --- TELEGRAM_PROXY (M13): база Bot API через reverse-proxy -------------------
+
+
+def test_normalize_api_base_keeps_https_and_strips_slash():
+    assert normalize_api_base(" https://worker.example/dev/ ") == "https://worker.example/dev"
+
+
+def test_normalize_api_base_rejects_empty_and_junk():
+    for raw in ("", None, "   ", "worker.example", "https://", "ftp://worker.example"):
+        assert normalize_api_base(raw) is None, raw
+
+
+def test_normalize_api_base_warns_on_junk(caplog):
+    with caplog.at_level(logging.WARNING, logger="jobhunt.config"):
+        assert normalize_api_base("ftp://worker.example") is None
+    assert "TELEGRAM_PROXY" in caplog.text
+
+
+def test_telegram_proxy_property_reads_env(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_PROXY", "https://worker.example/")
+    assert Settings().telegram_proxy == "https://worker.example"
+
+
+# --- polling через reverse-proxy (M13): timeout=0 + пауза --------------------
+
+BOT_POLL_SECTION = """
+bot:
+  polling_timeout: 0
+  poll_delay: 2.5
+"""
+
+
+def test_polling_defaults_are_long_poll(tmp_path):
+    settings = load_config(write_config(tmp_path, "# пусто"))
+    assert settings.polling_timeout == 30
+    assert settings.poll_delay == 0.0
+
+
+def test_polling_from_yaml(tmp_path):
+    settings = load_config(write_config(tmp_path, BOT_POLL_SECTION))
+    assert settings.polling_timeout == 0
+    assert settings.poll_delay == 2.5
+
+
+def test_polling_env_overrides_yaml(tmp_path, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_POLLING_TIMEOUT", "0")
+    monkeypatch.setenv("TELEGRAM_POLL_DELAY", "1.5")
+    settings = load_config(write_config(tmp_path, BOT_POLL_SECTION))
+    assert settings.polling_timeout == 0
+    assert settings.poll_delay == 1.5
+
+
+def test_parse_seconds_rejects_garbage_and_negatives():
+    assert parse_seconds("2.5", 30) == 2.5
+    assert parse_seconds("0", 30) == 0
+    assert parse_seconds("abc", 30) == 30
+    assert parse_seconds(None, 30) == 30
+    assert parse_seconds("-5", 30) == 30

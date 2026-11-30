@@ -98,6 +98,9 @@ powershell -ExecutionPolicy Bypass -File scripts\phone\status.ps1         # ди
 | `JOBHUNT_CONFIG`  | `config.yaml` | путь к конфигу                              |
 | `JOBHUNT_LOG_FILE`| `bot.log`     | файл лога; пустое значение — только stdout  |
 | `HH_PROXY`        | —             | резидентный прокси для hh.ru: `http://user:pass@host:port` (не обязателен) |
+| `TELEGRAM_PROXY`  | —             | база Bot API через reverse-proxy (Cloudflare Worker), если провайдер режет `api.telegram.org`; методы уходят на `<адрес>/bot<token>/<method>`. Это не CONNECT-прокси |
+| `TELEGRAM_POLLING_TIMEOUT` | `30` | `timeout` метода `getUpdates`; `0` — отвечать сразу (нужно, когда reverse-proxy не держит долгий запрос) |
+| `TELEGRAM_POLL_DELAY` | `0`  | пауза в секундах между опросами `getUpdates`: держит частоту запросов в лимите прокси |
 | `WEBAPP_URL`      | —             | публичный HTTPS-адрес Mini App (шторка настроек), берётся из вкладки «Домены» |
 | `WEBAPP_PORT`     | `80`          | порт HTTP-сервера шторки; локально удобнее `8080` |
 

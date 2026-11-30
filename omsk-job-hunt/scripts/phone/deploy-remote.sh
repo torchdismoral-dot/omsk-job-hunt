@@ -82,9 +82,24 @@ done
 [ -n "$ok" ] || die no-polling
 log dep-04-polling
 # доступность Telegram probe'им отдельно: «Start polling» печатается и когда
-# сеть до api.telegram.org лежит (провайдерские блокировки бот переживает ретрями)
-if curl -sf --max-time 8 -o /dev/null https://api.telegram.org/; then
-  log dep-05-net-ok
+# сеть до api.telegram.org лежит (провайдерские блокировки бот переживает ретрями).
+# M13: если в .env задан TELEGRAM_PROXY, бот ходит через reverse-proxy — probe
+# тоже, иначе dep-05-net-bad врал бы про рабочий воркер.
+API=$(grep -E '^TELEGRAM_PROXY=' "$GUEST/.env" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r')
+API="${API:-https://api.telegram.org}"
+API="${API%/}"
+# без -f: 302/404 на корне означает «хост отвечает», а не «сеть лежит».
+# Три попытки: одиночный сбой сети не должен давать ложный dep-05-net-bad.
+# `|| echo 000` здесь нельзя: curl и так печатает 000, вышла бы склейка «000000».
+CODE=000
+for i in 1 2 3; do
+  CODE=$(curl -s --max-time 8 -o /dev/null -w '%{http_code}' "$API/" 2>/dev/null)
+  CODE="${CODE:-000}"
+  [ "$CODE" != "000" ] && break
+  sleep 3
+done
+if [ "$CODE" != "000" ]; then
+  log "dep-05-net-ok-$CODE"
 else
   log dep-05-net-bad
 fi

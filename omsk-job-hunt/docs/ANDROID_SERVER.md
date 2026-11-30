@@ -18,6 +18,7 @@ provision.ps1                             Termux
   │    rootfs, jobhunt.db, fsm.db              ├ ~/enter-debian.sh (proot -b ...)
   ◄── GET /log/<шаг> ───────────────────       ├ setup-container.sh: apt(mephi), venv py3.11,
   └─ читает logs/progress.log + скриншоты         pip install, ~/jobhunt-data
+                                                ├ fix-guest-network.sh: DNS и IPv4 в rootfs
                                                 └ ~/.termux/boot/start-bot-debian.sh
                                                    (бот) и 30-jhq-daemon.sh (очередь)
 ```
@@ -36,6 +37,15 @@ provision.ps1                             Termux
   (см. `src/jobhunt/config.py::parse_webapp`).
 - `requirements.txt` держит `aiogram>=3.20,<3.32`: с 3.32 `rich_text_union`
   не импортируется на python 3.11 (unhashable FailFast в typing.Union).
+- `fix-guest-network.sh` правит сеть rootfs и обязателен: без него каждый запрос
+  бота идёт 5–10 с. Первая беда — glibc шлёт A и AAAA с одного сокета, мобильный
+  провайдер один из ответов теряет, и резолвер ждёт 5 с (`options
+  single-request-reopen` в `/etc/resolv.conf`). Вторая — IPv6-маршрута в proot
+  нет, но DNS отдаёт AAAA, поэтому клиент сначала ломится по IPv6 (`precedence
+  ::ffff:0:0/96  100` в `/etc/gai.conf`). Скрипт идемпотентный, делает бэкапы и
+  печатает контрольный замер; провижининг зовёт его после `setup-container.sh`
+  (маркер `step-04b-guest-network-fixed`). Пересобрал rootfs — запусти снова:
+  `powershell -File scripts\phone\run-diag.ps1 -Name fix-guest-network`.
 - Команды на телефон после провижининга идут через очередь `jhq`
   (`adb push` → демон `~/jhq-daemon.sh`), а не `input text`: разблокированный
   экран, фокус Termux и погашенная IME больше не нужны.
@@ -77,6 +87,11 @@ provision.ps1                             Termux
 | Лог бота | `status.ps1` или в Termux: `tail -f ~/debian-rootfs/root/jobhunt/bot.log` |
 | Состояние очереди команд | `status.ps1` (секция «очередь команд jhq») |
 | Одноразовая команда на телефон | `. scripts\phone\lib\common.ps1; Send-PhoneCommand -Serial (Resolve-Serial) -Line '...'` |
+| Диагностика: состояние бота и счётчики ошибок | `powershell -File scripts\phone\run-diag.ps1 -Name verify-proxy` (с `-ScriptArgs '--alert'` шлёт тестовое сообщение в Telegram) |
+| Диагностика: сеть гостя и прокси | `run-diag.ps1 -Name probe-net` (хост Termux против гостя Debian), `-Name probe-proxy` (getMe через воркер, версия aiogram) |
+| Диагностика: какой режим опроса работает | `run-diag.ps1 -Name probe-longpoll` — сравнивает `timeout=0/10/30`; **останавливает бота** на время прогона, потом запусти `deploy.ps1 -Restart` |
+| Починить сеть rootfs (DNS/IPv4) | `run-diag.ps1 -Name fix-guest-network` |
+| Остановить бота для диагностики | `run-diag.ps1 -Name stop-bot` (свежий `deploy-lock`: watchdog не поднимет) |
 
 ## Деплой и тесты одной командой
 
@@ -217,7 +232,8 @@ pkg i -y curl; curl -s http://127.0.0.1:8765/n.sh -o n.sh; bash n.sh
 | `FAIL:pkg-install` | Нет Wi-Fi/интернета на телефоне |
 | Бот умер после ребута | Не включён автозапуск Termux в MIUI (см. шаг 7); открой приложение Termux:Boot один раз вручную |
 | Бот есть, но 409 Conflict в логе | Одновременно работает копия на Amvera — останови контейнер там |
-| «Telegram недоступен» в логе бота, остальные сайты открываются | Провайдер режет `api.telegram.org` по всей сети: проверь с ПК `curl https://api.telegram.org/`. Бот ретраит сам и оживает без вмешательства; деплой в этом случае печатает маркер `dep-05-net-bad` и предупреждение |
+| «Telegram недоступен» / `ClientConnectorError … api.telegram.org` в логе бота, остальные сайты открываются | Провайдер режет `api.telegram.org` по всей сети: проверь с ПК `curl https://api.telegram.org/`. Лечится reverse-proxy: `powershell -File scripts\phone\set-telegram-proxy.ps1` пишет в `.env` телефона `TELEGRAM_PROXY` + `TELEGRAM_POLLING_TIMEOUT=0` + `TELEGRAM_POLL_DELAY=2.5`, затем `deploy.ps1 -Restart`. Бот ходит на `<адрес>/bot<token>/<method>`; деплой probe'ит тот же адрес и печатает `dep-05-net-ok-<код>`. Важно: это reverse-proxy, а не CONNECT — `AiohttpSession(proxy=…)` с таким адресом не работает (воркер отвечает 400 на CONNECT) |
+| `TelegramConflictError: terminated by other getUpdates request`, хотя бот один | Reverse-proxy не держит long poll: запрос дольше ~3 с он дублирует, и Telegram видит два `getUpdates`. Проверь: `curl '<адрес>/bot<токен>/getUpdates?timeout=10'` — 409 через 4–5 с означает именно это. Лечение: `TELEGRAM_POLLING_TIMEOUT=0` + `TELEGRAM_POLL_DELAY=2.5` (ставит set-telegram-proxy.ps1); навсегда — убрать в воркере дедлайн/повтор запроса и вернуть `-PollingTimeout 30 -PollDelay 0`. Замеры и расчёт лимита запросов — в SPEC.md, раздел 16 |
 | `phantom process` убивает бота (Android 12+) | `adb shell settings put global settings_enable_monitor_phantom_procs false` + `device_config` (provision делает сам) |
 | `deploy.ps1`/`test-on-phone.ps1` остановились после отправки, маркеров нет | Демон очереди умер: `status.ps1` покажет возраст heartbeat. Лечение: скрипты сами зовут `Ensure-QueueDaemon`, либо в Termux `nohup ~/jhq-daemon.sh >>/sdcard/Download/jhq/daemon.log 2>&1 &` |
 | Задача надолго осталась в `jhq/running/` | Демон однопоточный: он занят предыдущей задачей (долгий pytest или pip). Просто подожди |
@@ -227,8 +243,9 @@ pkg i -y curl; curl -s http://127.0.0.1:8765/n.sh -o n.sh; bash n.sh
 ## Что где лежит
 
 - ПК: `scripts/phone/payload/` — собранные артефакты (не в git),
-  `scripts/phone/cache/` — APK, `scripts/phone/logs/` — прогресс, скриншоты,
-  `logs/uploads/` — бэкапы с телефона.
+  `scripts/phone/diag/` — диагностические скрипты телефона (запускаются
+  `run-diag.ps1`), `scripts/phone/cache/` — APK, `scripts/phone/logs/` —
+  прогресс, скриншоты, `logs/uploads/` — бэкапы с телефона.
 - Телефон (Termux): `~/jobhunt-app/` — артефакты и pid, `~/jobhunt-data/` — базы,
   `~/debian-rootfs/` — корень Debian, внутри него `/root/jobhunt/` — код, venv,
   `.env`, `bot.log`; `~/enter-debian.sh` — вход в proot,

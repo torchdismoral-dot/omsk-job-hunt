@@ -197,6 +197,7 @@ $shFiles = @(
     @{ S = "bootstrap-phone.sh";  D = "b.sh" },
     @{ S = "bootstrap-native.sh"; D = "n.sh" },
     @{ S = "setup-container.sh";  D = "setup-container.sh" },
+    @{ S = "fix-guest-network.sh"; D = "fix-guest-network.sh" },
     @{ S = "setup-termux-native.sh"; D = "setup-termux-native.sh" },
     @{ S = "start-bot.sh";        D = "start-bot.sh" },
     @{ S = "backup.sh";           D = "backup.sh" }

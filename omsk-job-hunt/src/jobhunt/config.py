@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+log = logging.getLogger(__name__)
 
 DEFAULT_STOP_WORDS = (
     "продаж",
@@ -47,6 +50,13 @@ DEFAULT_TITLE_DROP_WORDS = (
     "африка",
     "китай",
 )
+
+# Хост Bot API по умолчанию. TELEGRAM_PROXY подменяет его reverse-proxy-эндпоинтом
+# (Cloudflare Worker), когда провайдер режет api.telegram.org: см. Settings.telegram_proxy.
+DEFAULT_TELEGRAM_API = "https://api.telegram.org"
+TELEGRAM_PROXY_ENV = "TELEGRAM_PROXY"
+# Сколько секунд Telegram держит getUpdates (long poll). 0 — отвечать сразу.
+DEFAULT_POLLING_TIMEOUT = 30
 
 
 def load_dotenv(path: str | Path = ".env") -> None:
@@ -119,6 +129,8 @@ class Settings:
     top_n: int = 10
     digest_hours: int = 48
     refresh_hour: int = 9
+    polling_timeout: int = DEFAULT_POLLING_TIMEOUT
+    poll_delay: float = 0.0
     admin_id: int | None = None
     home_lat: float | None = None
     home_lng: float | None = None
@@ -140,6 +152,17 @@ class Settings:
     def hh_proxy(self) -> str | None:
         """Резидентный прокси для hh.ru: с датацентрового IP площадка даёт 403."""
         return os.environ.get(self.sources.hh_proxy_env) or None
+
+    @property
+    def telegram_proxy(self) -> str | None:
+        """База Bot API через reverse-proxy (Cloudflare Worker) или None.
+
+        Провайдер может резать api.telegram.org — тогда все методы уходят на
+        `{TELEGRAM_PROXY}/bot<token>/<method>`. Это НЕ CONNECT-прокси для aiohttp:
+        воркер TLS не туннелирует (на CONNECT отвечает 400), поэтому подменяется
+        именно база API. Пустое значение или мусор — работаем напрямую.
+        """
+        return normalize_api_base(os.environ.get(TELEGRAM_PROXY_ENV))
 
 
 def parse_port(raw, default: int) -> int:
@@ -170,6 +193,36 @@ def parse_enabled(raw, default: bool) -> bool:
     if value in {"1", "true", "yes", "on"}:
         return True
     return default
+
+
+def parse_seconds(raw, default: float) -> float:
+    """Секунды из окружения/конфига: число >= 0, мусор и отрицательные — default."""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 0 else default
+
+
+def normalize_api_base(raw) -> str | None:
+    """База Bot API из окружения: только http(s)://, с обрезанным хвостовым слэшем.
+
+    Пустое значение и мусор дают None — бот идёт в api.telegram.org напрямую, как
+    раньше. Слэш режем, потому что aiogram склеивает `{base}/bot{token}/{method}`:
+    с хвостовым слэшем путь к reverse-proxy получился бы с двойным.
+    """
+    value = str(raw or "").strip()
+    if not value:
+        return None
+    scheme, _, rest = value.partition("://")
+    if scheme not in ("http", "https") or not rest.strip("/ "):
+        log.warning(
+            "%s=%r не похож на http(s)-адрес — работаю с Telegram напрямую",
+            TELEGRAM_PROXY_ENV,
+            value,
+        )
+        return None
+    return value.rstrip("/")
 
 
 def parse_webapp(raw, current: WebAppConfig) -> WebAppConfig:
@@ -257,6 +310,18 @@ def load_config(path: str | Path = "config.yaml") -> Settings:
     bot = data.get("bot") or {}
     settings.digest_hours = int(bot.get("digest_hours", settings.digest_hours))
     settings.refresh_hour = int(bot.get("refresh_hour", settings.refresh_hour))
+    settings.polling_timeout = int(
+        parse_seconds(bot.get("polling_timeout"), settings.polling_timeout)
+    )
+    settings.poll_delay = parse_seconds(bot.get("poll_delay"), settings.poll_delay)
+    # Тюнинг транспорта живёт в .env хоста: на телефоне long poll ломает
+    # reverse-proxy (см. ThrottledSession), на Amvera он не нужен вовсе.
+    settings.polling_timeout = int(
+        parse_seconds(os.environ.get("TELEGRAM_POLLING_TIMEOUT"), settings.polling_timeout)
+    )
+    settings.poll_delay = parse_seconds(
+        os.environ.get("TELEGRAM_POLL_DELAY"), settings.poll_delay
+    )
 
     settings.webapp = parse_webapp(data.get("webapp"), settings.webapp)
 

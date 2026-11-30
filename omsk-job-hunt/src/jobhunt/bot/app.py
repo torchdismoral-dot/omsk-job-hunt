@@ -4,15 +4,24 @@ import asyncio
 import logging
 import os
 import sys
+import time
 from datetime import datetime, timedelta
 
 from aiogram import BaseMiddleware, Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramNetworkError
+from aiogram.methods import GetUpdates
 from aiogram.types import Update
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from ..config import Settings, load_config, load_dotenv
+from ..config import (
+    DEFAULT_POLLING_TIMEOUT,
+    Settings,
+    load_config,
+    load_dotenv,
+)
 from ..db import DB, persistence_warning
 from ..pipeline import refresh
 from ..web.server import start_webapp, stop_webapp
@@ -84,10 +93,16 @@ class LogUpdates(BaseMiddleware):
         return await handler(event, data)
 
 
-async def poll_forever(bot: Bot, dispatcher: Dispatcher, delay: float = RETRY_SECONDS) -> None:
+async def poll_forever(
+    bot: Bot,
+    dispatcher: Dispatcher,
+    delay: float = RETRY_SECONDS,
+    polling_timeout: int = DEFAULT_POLLING_TIMEOUT,
+) -> None:
+    """Бесконечный polling: сетевые сбои переживаем ретраями, процесс не роняем."""
     while True:
         try:
-            await dispatcher.start_polling(bot)
+            await dispatcher.start_polling(bot, polling_timeout=polling_timeout)
             return
         except TelegramNetworkError as error:
             logging.warning("Telegram недоступен (%s), повтор через %.0f с", error, delay)
@@ -174,6 +189,66 @@ async def digest_job(bot: Bot, settings: Settings, db_path: str, refresh_fn=refr
         db.close()
 
 
+class ThrottledSession(AiohttpSession):
+    """AiohttpSession с паузой между опросами getUpdates.
+
+    Cloudflare Worker не переносит long poll: запрос, живущий дольше ~4 с, он
+    дублирует, и Telegram отвечает 409 Conflict (измерено с телефона: timeout=0
+    -> 200 за 0.4 с, timeout>=2 -> 409 через 4.5 с). Поэтому через reverse-proxy
+    поллим короткими запросами (polling_timeout=0), но с паузой: без неё вышло
+    бы 2-3 запроса в секунду, и дневной лимит Worker (100 000 запросов) сгорал
+    бы за полдня. poll_delay=0 (по умолчанию) — обычное поведение aiogram.
+    """
+
+    def __init__(self, *args, poll_delay: float = 0.0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.poll_delay = poll_delay
+        self._poll_not_before = 0.0
+
+    async def make_request(self, bot, method, *args, **kwargs):
+        throttled = self.poll_delay > 0 and isinstance(method, GetUpdates)
+        if throttled:
+            wait = self._poll_not_before - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+        try:
+            return await super().make_request(bot, method, *args, **kwargs)
+        finally:
+            # и после ошибки ждём паузу: иначе ретраи пошли бы шквалом
+            if throttled:
+                self._poll_not_before = time.monotonic() + self.poll_delay
+
+
+def build_session(settings: Settings) -> AiohttpSession:
+    """Сессия aiogram: база API из TELEGRAM_PROXY, пауза опроса из TELEGRAM_POLL_DELAY.
+
+    Cloudflare Worker — HTTP-эндпоинт, а не CONNECT-прокси: aiohttp с `proxy=`
+    туннелирует api.telegram.org:443 и получает от воркера 400 (проверено).
+    Воркер же отдаёт путь {base}/bot{token}/{method} один в один, поэтому
+    подменяем базу API, а не транспорт.
+    """
+    base = settings.telegram_proxy
+    if base:
+        log.info("Bot API через reverse-proxy: %s", base)
+        session = ThrottledSession(
+            api=TelegramAPIServer.from_base(base), poll_delay=settings.poll_delay
+        )
+    else:
+        session = ThrottledSession(poll_delay=settings.poll_delay)
+    if settings.poll_delay:
+        log.info("пауза между опросами getUpdates: %.2f с", settings.poll_delay)
+    return session
+
+
+def build_bot(token: str, settings: Settings) -> Bot:
+    """Бот с сессией из build_session; parse_mode=HTML — как до появления прокси."""
+    return Bot(
+        token=token,
+        session=build_session(settings),
+        default=DefaultBotProperties(parse_mode="HTML"),
+    )
+
+
 async def main() -> None:
     load_dotenv()
     setup_logging()
@@ -181,7 +256,7 @@ async def main() -> None:
     token = os.environ.get("BOT_TOKEN")
     if not token:
         raise SystemExit("BOT_TOKEN не задан: положи его в .env")
-    bot = Bot(token=token, default=DefaultBotProperties(parse_mode="HTML"))
+    bot = build_bot(token, settings)
     fsm_path = os.environ.get("JOBHUNT_FSM_DB", "fsm.db")
     dispatcher = Dispatcher(storage=SQLiteStorage(fsm_path))
     dispatcher.update.outer_middleware(LogUpdates())
@@ -227,7 +302,7 @@ async def main() -> None:
     # а отказ поднять порт не должен оставлять бота без связи с Telegram.
     runner = await start_webapp(settings)
     try:
-        await poll_forever(bot, dispatcher)
+        await poll_forever(bot, dispatcher, polling_timeout=settings.polling_timeout)
     finally:
         await stop_webapp(runner)
 

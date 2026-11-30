@@ -116,7 +116,7 @@ if ($result -ne "done") {
 }
 $procs = Invoke-AdbShell -Serial $Serial -Cmd "ps -A | grep python"
 if (Select-String -Path $ProgLog -Pattern 'dep-05-net-bad' -Quiet) {
-    Write-Warning "Телефон не достучался до api.telegram.org (провайдер/блокировка?): бот жив и будет ретраить сам. Проверь с ПК: curl https://api.telegram.org/"
+    Write-Warning "Телефон не достучался до базы Bot API (api.telegram.org или TELEGRAM_PROXY из .env): бот жив и будет ретраить сам. Проверь с ПК: curl https://api.telegram.org/"
 }
 Write-Host "== ГОТОВО"
 Write-Host "   процессы: $($procs -replace "`n", ' | ')"

@@ -54,15 +54,21 @@ revive_queue() {  # поднять демон очереди; успех = св�
 }
 
 alert() {  # $1 — текст; best effort: Telegram может быть недоступен
-  local env_file="$HOME/debian-rootfs/root/jobhunt/.env" token admin code
-  token=$(grep -E '^BOT_TOKEN=' "$env_file" 2>/dev/null | head -1 | cut -d= -f2-)
-  admin=$(grep -E '^ADMIN_ID=' "$env_file" 2>/dev/null | head -1 | cut -d= -f2-)
+  local env_file="$HOME/debian-rootfs/root/jobhunt/.env" token admin code api
+  # tr -d '\r': .env мог приехать с ПК с CRLF — тогда \r ломает URL и токен
+  token=$(grep -E '^BOT_TOKEN=' "$env_file" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r')
+  admin=$(grep -E '^ADMIN_ID=' "$env_file" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r')
+  # M13: провайдер режет api.telegram.org — алерт уходил в никуда. Если в .env
+  # задан TELEGRAM_PROXY (reverse-proxy-воркер), шлём через него, как бот.
+  api=$(grep -E '^TELEGRAM_PROXY=' "$env_file" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r')
+  api="${api:-https://api.telegram.org}"
+  api="${api%/}"
   if [ -z "$token" ]; then echo "  alert-skip: нет BOT_TOKEN"; return; fi
   if [ -z "$admin" ]; then echo "  alert-skip: нет ADMIN_ID в .env"; return; fi
   # curl при недоступной сети сам печатает 000 через -w; || true не даёт
   # командной подстановке упасть, не дублируя код
   code=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' \
-    -X POST "https://api.telegram.org/bot${token}/sendMessage" \
+    -X POST "${api}/bot${token}/sendMessage" \
     --data-urlencode "chat_id=${admin}" --data-urlencode "text=$1" 2>/dev/null || true)
   if [ "$code" = 200 ]; then echo "  alert-sent"; else echo "  alert-failed: HTTP $code"; fi
 }

@@ -1,11 +1,21 @@
 import asyncio
+import time
 
 import pytest
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import TelegramNetworkError
+from aiogram.methods import GetMe, GetUpdates
 
-from jobhunt.bot.app import describe_update, poll_forever
+from jobhunt.bot.app import (
+    ThrottledSession,
+    build_bot,
+    build_session,
+    describe_update,
+    poll_forever,
+)
 from jobhunt.bot.keyboards import main_menu_keyboard, more_keyboard
 from jobhunt.bot.messages import render_pages, vacancy_html
+from jobhunt.config import DEFAULT_TELEGRAM_API, Settings
 from jobhunt.normalize import Vacancy
 
 
@@ -101,7 +111,7 @@ def test_poll_forever_survives_network_errors():
         def __init__(self):
             self.calls = 0
 
-        async def start_polling(self, bot):
+        async def start_polling(self, bot, **kwargs):
             self.calls += 1
             if self.calls < 3:
                 raise TelegramNetworkError(None, "Cannot connect to host api.telegram.org:443")
@@ -111,9 +121,24 @@ def test_poll_forever_survives_network_errors():
     assert dispatcher.calls == 3
 
 
+def test_poll_forever_passes_polling_timeout():
+    """polling_timeout=0 обязателен для reverse-proxy: long poll воркер дублирует."""
+
+    class Recorder:
+        def __init__(self):
+            self.kwargs = None
+
+        async def start_polling(self, bot, **kwargs):
+            self.kwargs = kwargs
+
+    dispatcher = Recorder()
+    asyncio.run(poll_forever(object(), dispatcher, polling_timeout=0))
+    assert dispatcher.kwargs == {"polling_timeout": 0}
+
+
 def test_poll_forever_does_not_hide_token_errors():
     class BrokenDispatcher:
-        async def start_polling(self, bot):
+        async def start_polling(self, bot, **kwargs):
             raise RuntimeError("Unauthorized")
 
     with pytest.raises(RuntimeError, match="Unauthorized"):
@@ -160,3 +185,88 @@ def test_describe_update_logs_callback_data():
         }
     )
     assert describe_update(update) == "callback chat=5 data='settings'"
+
+
+# --- TELEGRAM_PROXY (M13): база Bot API через reverse-proxy -------------------
+# Провайдер режет api.telegram.org, поэтому методы Bot API уходят на Cloudflare
+# Worker по пути {base}/bot{token}/{method}. Воркер — не CONNECT-прокси, так что
+# подменяется база API, а не `proxy=` у aiohttp: сети в тестах нет вовсе.
+
+TEST_TOKEN = "123456:TEST-TOKEN"
+WORKER_BASE = "https://omwork-proxy.torchdismoral.workers.dev"
+
+
+def close_bot(bot):
+    """AiohttpSession держит коннектор: закрываем, чтобы не ловить ResourceWarning."""
+    asyncio.run(bot.session.close())
+
+
+def test_bot_uses_default_api_without_proxy(monkeypatch):
+    monkeypatch.delenv("TELEGRAM_PROXY", raising=False)
+    bot = build_bot(TEST_TOKEN, Settings())
+    assert bot.session.api.base == f"{DEFAULT_TELEGRAM_API}/bot{{token}}/{{method}}"
+    close_bot(bot)
+
+
+def test_bot_uses_worker_base_with_proxy(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_PROXY", WORKER_BASE)
+    bot = build_bot(TEST_TOKEN, Settings())
+    assert bot.session.api.base == f"{WORKER_BASE}/bot{{token}}/{{method}}"
+    close_bot(bot)
+
+
+def test_bot_proxy_strips_trailing_slash_and_spaces(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_PROXY", f"  {WORKER_BASE}/  ")
+    bot = build_bot(TEST_TOKEN, Settings())
+    assert bot.session.api.base == f"{WORKER_BASE}/bot{{token}}/{{method}}"
+    close_bot(bot)
+
+
+def test_bot_junk_proxy_falls_back_to_default_api(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_PROXY", "ftp://worker.example")
+    bot = build_bot(TEST_TOKEN, Settings())
+    assert bot.session.api.base == f"{DEFAULT_TELEGRAM_API}/bot{{token}}/{{method}}"
+    close_bot(bot)
+
+
+def test_session_takes_poll_delay_from_settings(monkeypatch):
+    monkeypatch.delenv("TELEGRAM_PROXY", raising=False)
+    assert build_session(Settings()).poll_delay == 0.0
+    assert build_session(Settings(poll_delay=2.5)).poll_delay == 2.5
+
+
+def test_throttle_delays_only_get_updates(monkeypatch):
+    """Пауза держит частоту опросов (лимит Worker 100k/сутки), прочие методы не трогает."""
+    stamps = []
+
+    async def fake_make_request(self, bot, method, *args, **kwargs):
+        stamps.append((type(method).__name__, time.monotonic()))
+
+    monkeypatch.setattr(AiohttpSession, "make_request", fake_make_request)
+
+    async def poll_three_times(session):
+        await session.make_request(object(), GetUpdates())
+        await session.make_request(object(), GetMe())
+        await session.make_request(object(), GetUpdates())
+
+    delay = 0.4
+    asyncio.run(poll_three_times(ThrottledSession(poll_delay=delay)))
+    assert [name for name, _ in stamps] == ["GetUpdates", "GetMe", "GetUpdates"]
+    assert stamps[1][1] - stamps[0][1] < delay / 2   # GetMe без паузы
+    assert stamps[2][1] - stamps[1][1] >= delay      # второй опрос выждал паузу
+
+
+def test_throttle_disabled_by_default(monkeypatch):
+    stamps = []
+
+    async def fake_make_request(self, bot, method, *args, **kwargs):
+        stamps.append(time.monotonic())
+
+    monkeypatch.setattr(AiohttpSession, "make_request", fake_make_request)
+
+    async def poll_twice(session):
+        await session.make_request(object(), GetUpdates())
+        await session.make_request(object(), GetUpdates())
+
+    asyncio.run(poll_twice(ThrottledSession()))
+    assert stamps[1] - stamps[0] < 0.2
