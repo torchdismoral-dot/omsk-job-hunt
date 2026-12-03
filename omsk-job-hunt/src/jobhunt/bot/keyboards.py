@@ -18,8 +18,8 @@ MODE_LABELS = {
 }
 SALARY_CHOICES = (30000, 40000, 55000, 80000)
 DONATION_STARS = (50, 100, 500)
-SHUTTER_BUTTON_TEXT = "🪟 Настройки — шторка"
-SHUTTER_HINT = "Настройки в шторке — кнопка внизу экрана."
+SHUTTER_BUTTON_TEXT = "📱 Лента вакансий"
+SHUTTER_HINT = "Лента вакансий — кнопка внизу экрана."
 
 
 def webapp_reply_keyboard(webapp_url: str | None) -> ReplyKeyboardMarkup | None:

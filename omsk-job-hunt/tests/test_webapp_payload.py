@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 
-from jobhunt.bot.keyboards import main_menu_keyboard
+from jobhunt.bot.keyboards import SHUTTER_BUTTON_TEXT, main_menu_keyboard
 from jobhunt.bot.prefs import STOP_GROUPS
 from jobhunt.bot.webapp import apply_webapp_payload
+from jobhunt.config import load_config
 from jobhunt.db import UserSettings
 
 
@@ -87,3 +88,22 @@ def test_main_menu_keyboard_webapp_button():
     ]
     assert len(webapp_buttons) == 1
     assert webapp_buttons[0].web_app.url == "https://example.net/app/"
+    assert webapp_buttons[0].text == SHUTTER_BUTTON_TEXT
+
+
+def test_webapp_button_is_hidden_when_url_is_empty():
+    for url in (None, ""):
+        keyboard = main_menu_keyboard(True, url)
+        assert all(btn.web_app is None for row in keyboard.inline_keyboard for btn in row)
+
+
+def test_webapp_url_is_read_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEBAPP_URL", "https://omwork-moralcode.msk1.amvera.tech/")
+    settings = load_config(tmp_path / "missing.yaml")
+    keyboard = main_menu_keyboard(True, settings.webapp.url)
+    webapp_buttons = [
+        btn for row in keyboard.inline_keyboard for btn in row if btn.web_app is not None
+    ]
+    assert [btn.web_app.url for btn in webapp_buttons] == [
+        "https://omwork-moralcode.msk1.amvera.tech/"
+    ]

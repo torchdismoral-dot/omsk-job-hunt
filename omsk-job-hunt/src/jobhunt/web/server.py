@@ -21,7 +21,9 @@ INDEX_NAME = "index.html"
 META_NAME = "meta.json"
 # Белый список важнее «отдать всё, что лежит рядом»: в каталог не должно
 # утекать ничего лишнего, даже если файл туда положат по ошибке.
-PUBLIC_FILES = frozenset({INDEX_NAME, "app.js", "styles.css"})
+PUBLIC_FILES = frozenset({INDEX_NAME, "app.js", "styles.css", "tailwind-config.js"})
+
+API_ORIGIN = "https://omwork-moralcode.msk1.amvera.tech"
 
 DEFAULT_PORT = 80
 # Каталог статики живёт в app: AppKey вместо строки — aiohttp предупреждает о строковых ключах.
@@ -37,10 +39,10 @@ SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": (
         "default-src 'self'; "
-        "script-src 'self' https://telegram.org; "
+        "script-src 'self' 'unsafe-eval' https://telegram.org https://cdn.tailwindcss.com; "
         "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data:; "
-        "connect-src 'self'"
+        f"connect-src 'self' {API_ORIGIN}"
     ),
 }
 
