@@ -308,3 +308,195 @@ def test_api_absent_without_deps():
             return response.status
 
     assert asyncio.run(scenario()) == 404
+
+
+# ---- фильтры шторки: ?sphere=&remote=&min_salary= ----
+
+import pytest
+from multidict import MultiDict
+
+from jobhunt.web.api import FeedFilters, FilterError, apply_filters, parse_filters
+
+
+def fetch(db_path, query=""):
+    async def scenario(client):
+        response = await client.get(
+            "/api/vacancies" + query, headers={"Authorization": f"tma {init_data()}"}
+        )
+        return response.status, await response.json()
+
+    return run_api(db_path, scenario)
+
+
+def titles(body):
+    return [item["title"] for item in body["items"]]
+
+
+def feed_vacancies():
+    return [
+        V(1, title="Программист Python", salary_from=90000),
+        V(2, title="Кассир", salary_from=45000),
+        V(3, title="Оператор чата", salary_from=60000, city=None, is_remote=True),
+        V(4, title="Кладовщик", salary_from=32000),
+    ]
+
+
+def test_parse_filters_empty_query_is_inactive():
+    filters = parse_filters(MultiDict())
+    assert filters == FeedFilters()
+    assert not filters.active
+
+
+def test_parse_filters_reads_all_params():
+    query = MultiDict([("sphere", "it,support"), ("remote", "TRUE"), ("min_salary", "55000")])
+    filters = parse_filters(query)
+    assert filters.spheres == ("it", "support")
+    assert filters.remote is True
+    assert filters.min_salary == 55000
+
+
+def test_parse_filters_accepts_repeated_sphere_and_dedups():
+    filters = parse_filters(MultiDict([("sphere", "it"), ("sphere", "banking,it")]))
+    assert filters.spheres == ("it", "banking")
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"sphere": "nope"},
+        {"remote": "maybe"},
+        {"min_salary": "много"},
+        {"min_salary": "-1"},
+        {"min_salary": "99999999"},
+    ],
+)
+def test_parse_filters_rejects_bad_values(query):
+    with pytest.raises(FilterError):
+        parse_filters(MultiDict(query))
+
+
+def test_apply_filters_without_filters_keeps_profile():
+    prefs = UserSettings(user_id=USER_ID, job_types=("it",))
+    assert apply_filters(prefs, USER_ID, FeedFilters()) is prefs
+
+
+def test_apply_filters_overrides_only_given_fields():
+    prefs = UserSettings(user_id=USER_ID, city="Омск", remote=False, job_types=("it",), min_salary=40000)
+    result = apply_filters(prefs, USER_ID, FeedFilters(min_salary=70000))
+    assert result.min_salary == 70000
+    assert result.job_types == ("it",)
+    assert result.city == "Омск"
+    assert prefs.min_salary == 40000
+
+
+def test_apply_filters_remote_true_means_only_remote():
+    prefs = UserSettings(user_id=USER_ID, city="Омск", remote=False)
+    result = apply_filters(prefs, USER_ID, FeedFilters(remote=True))
+    assert result.remote is True
+    assert result.city is None
+
+
+def test_apply_filters_remote_false_restores_city_for_remote_only_profile():
+    prefs = UserSettings(user_id=USER_ID, city=None, remote=True)
+    result = apply_filters(prefs, USER_ID, FeedFilters(remote=False))
+    assert result.remote is False
+    assert result.city == "Омск"
+
+
+def test_vacancies_without_params_behave_as_before(tmp_path):
+    prefs = UserSettings(user_id=USER_ID, city="Омск", remote=True, min_salary=40000)
+    db_path = make_db(tmp_path, vacancies=feed_vacancies(), prefs=prefs)
+    status, body = fetch(db_path)
+    assert status == 200
+    assert sorted(titles(body)) == ["Кассир", "Оператор чата", "Программист Python"]
+    assert body["filters"] == {"spheres": [], "remote": None, "min_salary": None}
+
+
+def test_vacancies_filter_by_sphere(tmp_path):
+    prefs = UserSettings(user_id=USER_ID, city="Омск", remote=True, min_salary=0)
+    db_path = make_db(tmp_path, vacancies=feed_vacancies(), prefs=prefs)
+    status, body = fetch(db_path, "?sphere=it")
+    assert status == 200
+    assert titles(body) == ["Программист Python"]
+    assert body["filters"]["spheres"] == ["it"]
+
+
+def test_vacancies_filter_by_multiple_spheres(tmp_path):
+    prefs = UserSettings(user_id=USER_ID, city="Омск", remote=True, min_salary=0)
+    db_path = make_db(tmp_path, vacancies=feed_vacancies(), prefs=prefs)
+    _, body = fetch(db_path, "?sphere=it,banking")
+    assert sorted(titles(body)) == ["Кассир", "Программист Python"]
+
+
+def test_vacancies_filter_remote_true_returns_only_remote(tmp_path):
+    prefs = UserSettings(user_id=USER_ID, city="Омск", remote=False, min_salary=0)
+    db_path = make_db(tmp_path, vacancies=feed_vacancies(), prefs=prefs)
+    _, body = fetch(db_path, "?remote=true")
+    assert titles(body) == ["Оператор чата"]
+    assert all(item["is_remote"] for item in body["items"])
+
+
+def test_vacancies_filter_remote_false_returns_only_office(tmp_path):
+    prefs = UserSettings(user_id=USER_ID, city="Омск", remote=True, min_salary=0)
+    db_path = make_db(tmp_path, vacancies=feed_vacancies(), prefs=prefs)
+    _, body = fetch(db_path, "?remote=false")
+    assert "Оператор чата" not in titles(body)
+    assert len(titles(body)) == 3
+
+
+def test_vacancies_filter_by_min_salary_overrides_profile(tmp_path):
+    prefs = UserSettings(user_id=USER_ID, city="Омск", remote=True, min_salary=30000)
+    db_path = make_db(tmp_path, vacancies=feed_vacancies(), prefs=prefs)
+    _, body = fetch(db_path, "?min_salary=55000")
+    assert sorted(titles(body)) == ["Оператор чата", "Программист Python"]
+    assert body["filters"]["min_salary"] == 55000
+
+
+def test_vacancies_filters_combine(tmp_path):
+    prefs = UserSettings(user_id=USER_ID, city="Омск", remote=False, min_salary=0)
+    db_path = make_db(tmp_path, vacancies=feed_vacancies(), prefs=prefs)
+    _, body = fetch(db_path, "?sphere=support&remote=true&min_salary=50000")
+    assert titles(body) == ["Оператор чата"]
+
+
+def test_vacancies_filter_does_not_bypass_stop_words_or_red_flags(tmp_path):
+    prefs = UserSettings(user_id=USER_ID, city="Омск", remote=True, stop_words=("кассир",), min_salary=0)
+    flagged = V(5, title="Программист-продавец")
+    flagged.red_flags = ["продаж"]
+    db_path = make_db(tmp_path, vacancies=feed_vacancies() + [flagged], prefs=prefs)
+    _, body = fetch(db_path, "?sphere=it,banking")
+    assert titles(body) == ["Программист Python"]
+
+
+def test_vacancies_filters_work_for_unregistered_user(tmp_path):
+    db_path = make_db(tmp_path, vacancies=feed_vacancies())
+    status, body = fetch(db_path, "?sphere=it")
+    assert status == 200
+    assert titles(body) == ["Программист Python"]
+
+
+def test_vacancies_response_lists_filter_options(tmp_path):
+    db_path = make_db(tmp_path, vacancies=feed_vacancies())
+    _, body = fetch(db_path)
+    keys = [sphere["key"] for sphere in body["options"]["spheres"]]
+    assert "it" in keys and "banking" in keys
+    assert body["options"]["salary_choices"] == [30000, 40000, 55000, 80000]
+
+
+@pytest.mark.parametrize(
+    "query", ["?sphere=nope", "?remote=maybe", "?min_salary=abc", "?min_salary=-5"]
+)
+def test_vacancies_bad_filter_returns_400(tmp_path, query):
+    db_path = make_db(tmp_path, vacancies=feed_vacancies())
+    status, body = fetch(db_path, query)
+    assert status == 400
+    assert "error" in body
+
+
+def test_vacancies_bad_filter_still_requires_auth(tmp_path):
+    db_path = make_db(tmp_path)
+
+    async def scenario(client):
+        return (await client.get("/api/vacancies?sphere=nope")).status
+
+    assert run_api(db_path, scenario) == 401

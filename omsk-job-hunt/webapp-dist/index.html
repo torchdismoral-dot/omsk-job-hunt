@@ -24,6 +24,7 @@
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
         </button>
       </div>
+      <div id="filters" hidden class="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1" role="group" aria-label="Фильтры вакансий"></div>
     </header>
 
     <main class="flex-1 px-4 pb-10">
@@ -48,15 +49,14 @@
         <button id="retry" type="button" class="mt-8 w-full max-w-xs rounded-2xl bg-slate-900 py-3.5 font-semibold text-white transition active:scale-[0.98] dark:bg-white dark:text-ink">Попробовать ещё раз</button>
       </section>
 
-      <section id="state-empty" hidden class="flex min-h-[70vh] flex-col items-center justify-center text-center">
-        <h2 class="text-xl font-bold tracking-tight">Пока пусто</h2>
-        <p class="mt-3 max-w-xs text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">По твоим настройкам вакансий нет. Попробуй снизить минимальную зарплату или поменять сферы в боте.</p>
-        <button id="close-empty" type="button" class="mt-8 w-full max-w-xs rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 font-semibold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98]">Вернуться в чат</button>
-      </section>
-
       <section id="state-feed" hidden>
-        <p id="count" class="mb-3 px-1 text-sm text-slate-500 dark:text-zinc-400"></p>
-        <div id="feed-list" class="space-y-3"></div>
+        <p id="count" class="mb-3 px-1 text-sm text-slate-500 dark:text-zinc-400" aria-live="polite"></p>
+        <div id="feed-empty" hidden class="flex flex-col items-center py-16 text-center">
+          <h2 class="text-xl font-bold tracking-tight">Ничего не нашлось</h2>
+          <p class="mt-3 max-w-xs text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Сними часть фильтров или поменяй настройки в боте.</p>
+          <button id="reset-filters" type="button" class="mt-6 rounded-2xl bg-slate-900 px-6 py-3 text-sm font-semibold text-white transition active:scale-[0.98] dark:bg-white dark:text-ink">Сбросить фильтры</button>
+        </div>
+        <div id="feed-list" class="space-y-3 transition-opacity duration-200"></div>
       </section>
     </main>
   </div>

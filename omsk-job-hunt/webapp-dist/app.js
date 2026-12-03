@@ -2,11 +2,15 @@
 
 const API_BASE = 'https://omwork-moralcode.msk1.amvera.tech';
 const REQUEST_TIMEOUT_MS = 15000;
-const STATES = ['loading', 'welcome', 'error', 'empty', 'feed'];
+const STATES = ['loading', 'welcome', 'error', 'feed'];
+const salaryLabel = (value) => `от ${value / 1000} тыс`;
 
 const $ = (id) => document.getElementById(id);
 
 let initData = '';
+let options = null;
+let requestSeq = 0;
+const filters = { spheres: new Set(), remote: null, minSalary: null };
 
 class ApiError extends Error {
   constructor(status) {
@@ -156,8 +160,117 @@ function buildCard(template, item) {
 function renderFeed(items) {
   const template = $('card-template');
   $('feed-list').replaceChildren(...items.map((item) => buildCard(template, item)));
-  $('count').textContent = `${items.length} ${plural(items.length, 'вакансия', 'вакансии', 'вакансий')}`;
+  $('feed-empty').hidden = items.length > 0;
+  $('count').textContent = items.length
+    ? `${items.length} ${plural(items.length, 'вакансия', 'вакансии', 'вакансий')}`
+    : '';
   showState('feed');
+}
+
+function hasActiveFilters() {
+  return filters.spheres.size > 0 || filters.remote !== null || filters.minSalary !== null;
+}
+
+function feedPath() {
+  const params = new URLSearchParams();
+  if (filters.spheres.size) params.set('sphere', [...filters.spheres].join(','));
+  if (filters.remote !== null) params.set('remote', String(filters.remote));
+  if (filters.minSalary !== null) params.set('min_salary', String(filters.minSalary));
+  const query = params.toString();
+  return '/api/vacancies' + (query ? '?' + query : '');
+}
+
+function makeChip(key, label, onClick, extraClass) {
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.dataset.chip = key;
+  chip.className = 'chip' + (extraClass ? ' ' + extraClass : '');
+  chip.textContent = label;
+  chip.addEventListener('click', () => {
+    haptic();
+    onClick();
+    syncFilterBar();
+    loadFeed();
+  });
+  return chip;
+}
+
+function divider() {
+  const line = document.createElement('span');
+  line.className = 'chip-divider';
+  line.setAttribute('aria-hidden', 'true');
+  return line;
+}
+
+function toggleRemote(value) {
+  filters.remote = filters.remote === value ? null : value;
+}
+
+function buildFilterBar() {
+  const items = [
+    makeChip('remote:true', 'Удалёнка', () => toggleRemote(true)),
+    makeChip('remote:false', 'Офис', () => toggleRemote(false)),
+    divider()
+  ];
+  (options.salary_choices || []).forEach((value) => {
+    items.push(makeChip('salary:' + value, salaryLabel(value), () => {
+      filters.minSalary = filters.minSalary === value ? null : value;
+    }));
+  });
+  items.push(divider());
+  (options.spheres || []).forEach((sphere) => {
+    items.push(makeChip('sphere:' + sphere.key, sphere.label, () => {
+      if (!filters.spheres.delete(sphere.key)) filters.spheres.add(sphere.key);
+    }));
+  });
+  items.push(makeChip('reset', 'Сбросить', resetFilters, 'chip-reset'));
+
+  $('filters').replaceChildren(...items);
+  $('filters').hidden = false;
+  syncFilterBar();
+}
+
+function syncFilterBar() {
+  const active = new Set();
+  if (filters.remote !== null) active.add('remote:' + filters.remote);
+  if (filters.minSalary !== null) active.add('salary:' + filters.minSalary);
+  filters.spheres.forEach((key) => active.add('sphere:' + key));
+  $('filters').querySelectorAll('[data-chip]').forEach((chip) => {
+    if (chip.dataset.chip === 'reset') {
+      chip.hidden = !hasActiveFilters();
+      return;
+    }
+    const on = active.has(chip.dataset.chip);
+    chip.classList.toggle('is-active', on);
+    chip.setAttribute('aria-pressed', String(on));
+  });
+}
+
+function resetFilters() {
+  filters.spheres.clear();
+  filters.remote = null;
+  filters.minSalary = null;
+  syncFilterBar();
+  loadFeed();
+}
+
+async function loadFeed() {
+  const seq = ++requestSeq;
+  $('feed-list').setAttribute('aria-busy', 'true');
+  try {
+    const feed = await call(feedPath());
+    if (seq !== requestSeq) return;
+    if (!options) {
+      options = feed.options || {};
+      buildFilterBar();
+    }
+    renderFeed(feed.items);
+  } catch (error) {
+    if (seq !== requestSeq) return;
+    showError(errorText(error));
+  } finally {
+    if (seq === requestSeq) $('feed-list').removeAttribute('aria-busy');
+  }
 }
 
 async function start() {
@@ -174,15 +287,11 @@ async function start() {
       showState('welcome');
       return;
     }
-    const feed = await call('/api/vacancies');
-    if (!feed.items.length) {
-      showState('empty');
-      return;
-    }
-    renderFeed(feed.items);
   } catch (error) {
     showError(errorText(error));
+    return;
   }
+  await loadFeed();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -195,6 +304,6 @@ document.addEventListener('DOMContentLoaded', () => {
   $('refresh').addEventListener('click', start);
   $('retry').addEventListener('click', start);
   $('close-welcome').addEventListener('click', closeApp);
-  $('close-empty').addEventListener('click', closeApp);
+  $('reset-filters').addEventListener('click', resetFilters);
   start();
 });
