@@ -12,6 +12,7 @@ from .admin import build_admin_router
 from .digest import send_digest
 from .donations import build_donate_router
 from .feed import send_slice
+from .help import build_help_router
 from .keyboards import MODE_LABELS, main_menu_keyboard
 from .onboarding import build_onboarding_router
 from .webapp import build_webapp_router
@@ -26,6 +27,7 @@ def build_router(settings: Settings, db_path: str) -> Router:
     router.include_router(build_onboarding_router(settings, db_path))
     router.include_router(build_webapp_router(settings, db_path))
     router.include_router(build_donate_router(settings, db_path))
+    router.include_router(build_help_router(settings))
 
     def prefs_for(user_id: int):
         db = DB(db_path)

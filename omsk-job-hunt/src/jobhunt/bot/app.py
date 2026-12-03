@@ -13,7 +13,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramNetworkError
 from aiogram.methods import GetUpdates
-from aiogram.types import Update
+from aiogram.types import BotCommandScopeChat, MenuButtonWebApp, Update, WebAppInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from ..config import (
@@ -27,6 +27,7 @@ from ..pipeline import refresh
 from ..web.server import start_webapp, stop_webapp
 from .digest import send_digests
 from .handlers import build_router
+from .help import commands_for
 from .storage import SQLiteStorage
 
 RETRY_SECONDS = 15.0
@@ -249,6 +250,29 @@ def build_bot(token: str, settings: Settings) -> Bot:
     )
 
 
+async def publish_bot_menu(bot: Bot, settings: Settings) -> None:
+    """Команды в меню Telegram и постоянная кнопка шторки.
+
+    Админские команды видны только администратору: для него отдельный scope по chat_id.
+    Ошибка Telegram здесь не должна ронять запуск, поэтому не пробрасываем.
+    """
+    try:
+        await bot.set_my_commands(commands_for(is_admin=False))
+        if settings.admin_id:
+            await bot.set_my_commands(
+                commands_for(is_admin=True),
+                scope=BotCommandScopeChat(chat_id=settings.admin_id),
+            )
+        if settings.webapp.url:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="Настройки", web_app=WebAppInfo(url=settings.webapp.url)
+                )
+            )
+    except Exception:
+        log.exception("не удалось опубликовать меню бота")
+
+
 async def main() -> None:
     load_dotenv()
     setup_logging()
@@ -301,6 +325,7 @@ async def main() -> None:
     # HTTP-сервер шторки стартует до polling: Amvera проверяет живость по порту,
     # а отказ поднять порт не должен оставлять бота без связи с Telegram.
     runner = await start_webapp(settings)
+    await publish_bot_menu(bot, settings)
     try:
         await poll_forever(bot, dispatcher, polling_timeout=settings.polling_timeout)
     finally:

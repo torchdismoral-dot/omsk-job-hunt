@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+    WebAppInfo,
+)
 
 from .prefs import LOCATIONS, STOP_GROUPS, format_salary, group_selected, location_key
 from ..filters import SPHERES
@@ -12,6 +18,19 @@ MODE_LABELS = {
 }
 SALARY_CHOICES = (30000, 40000, 55000, 80000)
 DONATION_STARS = (50, 100, 500)
+SHUTTER_BUTTON_TEXT = "🪟 Настройки — шторка"
+SHUTTER_HINT = "Настройки в шторке — кнопка внизу экрана."
+
+
+def webapp_reply_keyboard(webapp_url: str | None) -> ReplyKeyboardMarkup | None:
+    # Только reply-кнопка отдаёт шторке возможность sendData; inline web_app — нет.
+    if not webapp_url:
+        return None
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text=SHUTTER_BUTTON_TEXT, web_app=WebAppInfo(url=webapp_url))]],
+        resize_keyboard=True,
+        is_persistent=True,
+    )
 
 
 def main_menu_keyboard(
@@ -27,14 +46,15 @@ def main_menu_keyboard(
         callback_data="digest:toggle",
     )
     donate = InlineKeyboardButton(text="❤️ Поддержать проект", callback_data="donate")
-    rows = [modes, [settings, digest], [donate]]
+    help_button = InlineKeyboardButton(text="ℹ️ Все команды", callback_data="help")
+    rows = [modes, [settings, digest], [donate, help_button]]
     # Кнопка шторки только при настроенном WEBAPP_URL: Telegram открывает
     # Mini App исключительно по HTTPS, пустой адрес сломал бы кнопку.
     if webapp_url:
         rows.append(
             [
                 InlineKeyboardButton(
-                    text="🪟 Настройки — шторка",
+                    text=SHUTTER_BUTTON_TEXT,
                     web_app=WebAppInfo(url=webapp_url),
                 )
             ]

@@ -4,46 +4,85 @@
   <meta charset="utf-8">
   <!-- viewport-fit=cover: шторка Telegram занимает всю высоту, нужен safe-area -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
   <title>OmWork — настройки выдачи</title>
   <link rel="stylesheet" href="styles.css">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="app.js" defer></script>
 </head>
 <body>
-  <main class="page" id="page">
-    <header class="page__header">
-      <h1 class="page__title">Настройки выдачи</h1>
-      <p class="page__subtitle" id="greeting">Загружаю справочники…</p>
-    </header>
+  <div class="shell">
+    <nav class="tabs" aria-label="Разделы">
+      <a class="tabs__item" href="#card-location">Где искать</a>
+      <a class="tabs__item" href="#card-salary">Зарплата</a>
+      <a class="tabs__item" href="#card-spheres">Сферы</a>
+      <a class="tabs__item" href="#card-stopwords">Исключить</a>
+    </nav>
 
-    <div class="notice" id="notice" hidden></div>
+    <main class="page" id="page">
+      <header class="profile">
+        <span class="avatar" id="avatar" aria-hidden="true">O</span>
+        <div class="profile__text">
+          <p class="profile__hello">OmWork · подборка</p>
+          <h1 class="profile__name" id="greeting">Настройки выдачи</h1>
+        </div>
+      </header>
 
-    <section class="card" id="card-location">
-      <h2 class="card__title">Где искать</h2>
-      <div class="options" id="locations"></div>
-    </section>
+      <section class="stats" aria-label="Сводка">
+        <div class="stat">
+          <span class="stat__label">Где</span>
+          <span class="stat__value" id="statLocation">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat__label">Сферы</span>
+          <span class="stat__value" id="statSpheres">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat__label">Порог</span>
+          <span class="stat__value" id="statSalary">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat__label">Исключено</span>
+          <span class="stat__value" id="statExclude">—</span>
+        </div>
+      </section>
 
-    <section class="card" id="card-spheres">
-      <h2 class="card__title">Сферы</h2>
-      <div class="options" id="spheres"></div>
-      <p class="hint">Ничего не отмечено — показываю всё, кроме исключённого.</p>
-    </section>
+      <div class="notice" id="notice" hidden></div>
 
-    <section class="card" id="card-salary">
-      <h2 class="card__title">Минимальная зарплата</h2>
-      <output class="salary__value" id="salaryValue">—</output>
-      <input class="salary__slider" type="range" id="salary" min="30000" max="150000" step="5000" value="40000">
-      <div class="salary__presets" id="salaryPresets"></div>
-    </section>
+      <div class="grid">
+        <section class="card" id="card-location">
+          <h2 class="card__title">Где искать</h2>
+          <div class="options" id="locations"></div>
+        </section>
 
-    <section class="card" id="card-stopwords">
-      <h2 class="card__title">Что исключить</h2>
-      <div class="chips" id="stopGroups"></div>
-    </section>
+        <section class="card" id="card-salary">
+          <h2 class="card__title">Минимальная зарплата</h2>
+          <div class="gauge" id="gauge">
+            <div class="gauge__inner">
+              <output class="gauge__value" id="salaryValue">—</output>
+              <span class="gauge__hint">минимум</span>
+            </div>
+          </div>
+          <input class="salary__slider" type="range" id="salary" min="30000" max="150000" step="5000" value="40000">
+          <div class="presets" id="salaryPresets"></div>
+        </section>
 
-    <footer class="page__footer">
-      <p class="hint" id="phaseHint">Каркас шторки: сохранение настроек появится на следующем шаге.</p>
-    </footer>
-  </main>
+        <section class="card card--wide" id="card-spheres">
+          <h2 class="card__title">Сферы</h2>
+          <div class="tiles" id="spheres"></div>
+          <p class="hint">Ничего не отмечено — показываю всё, кроме исключённого.</p>
+        </section>
+
+        <section class="card card--wide" id="card-stopwords">
+          <h2 class="card__title">Что исключить</h2>
+          <div class="chips" id="stopGroups"></div>
+        </section>
+      </div>
+
+      <footer class="page__footer">
+        <p class="hint" id="phaseHint">Отметь нужное и нажми «Сохранить» внизу — настройки уйдут боту.</p>
+      </footer>
+    </main>
+  </div>
 </body>
 </html>
