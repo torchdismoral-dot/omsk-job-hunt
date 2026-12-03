@@ -13,16 +13,16 @@ from ..db import DB, UserSettings
 from ..filters import SPHERES
 from .feed import load, send_slice
 from .keyboards import (
+    MENU_HINT,
     SALARY_CHOICES,
-    SHUTTER_HINT,
     location_keyboard,
     main_menu_keyboard,
+    menu_reply_keyboard,
     onboarding_start_keyboard,
     salary_keyboard,
     settings_keyboard,
     spheres_keyboard,
     stop_words_keyboard,
-    webapp_reply_keyboard,
 )
 from .prefs import (
     LOCATIONS,
@@ -128,9 +128,7 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
             summary(prefs, has_vacancies=bool(found)),
             reply_markup=main_menu_keyboard(prefs.digest_enabled, settings.webapp.url),
         )
-        shutter = webapp_reply_keyboard(settings.webapp.url)
-        if shutter is not None:
-            await message.answer(SHUTTER_HINT, reply_markup=shutter)
+        await message.answer(MENU_HINT, reply_markup=menu_reply_keyboard())
         if found:
             await send_slice(message, settings, db_path, "date", 0, prefs, limit=5)
 
@@ -146,9 +144,7 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
             "С возвращением. Выбери сортировку или загляни в ⚙️ Настройки.",
             reply_markup=main_menu_keyboard(prefs.digest_enabled, settings.webapp.url),
         )
-        shutter = webapp_reply_keyboard(settings.webapp.url)
-        if shutter is not None:
-            await message.answer(SHUTTER_HINT, reply_markup=shutter)
+        await message.answer(MENU_HINT, reply_markup=menu_reply_keyboard())
 
     @router.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext) -> None:

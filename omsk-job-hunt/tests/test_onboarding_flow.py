@@ -9,7 +9,7 @@ from aiogram.types import ReplyKeyboardMarkup, Update
 from jobhunt.bot.handlers import build_router
 from jobhunt.bot.storage import SQLiteStorage
 from jobhunt.config import Settings
-from jobhunt.db import DB
+from jobhunt.db import DB, UserSettings
 
 USER = {"id": 777, "is_bot": False, "first_name": "Алексей"}
 CHAT = {"id": 777, "type": "private"}
@@ -141,10 +141,9 @@ def test_new_user_full_onboarding(tmp_path):
     assert "продаж" in prefs.stop_words
 
 
-def test_bottom_shutter_keyboard_sent_after_onboarding_and_on_start(tmp_path):
-    url = "https://example.net/app/"
+def test_menu_reply_keyboard_sent_after_onboarding_and_on_start(tmp_path):
     bot = RecordingBot()
-    dispatcher, _ = make_dispatcher(tmp_path, webapp_url=url)
+    dispatcher, _ = make_dispatcher(tmp_path)
     steps = [
         message_update(bot, 1, "/start"),
         callback_update(bot, 2, "ob:go"),
@@ -161,19 +160,20 @@ def test_bottom_shutter_keyboard_sent_after_onboarding_and_on_start(tmp_path):
 
     asyncio.run(run())
     keyboards = reply_keyboards(bot)
-    assert len(keyboards) == 2, "клавиатура должна прийти после онбординга и после /start"
+    assert len(keyboards) == 2, "клавиатура «Меню» должна прийти после онбординга и после /start"
     for keyboard in keyboards:
         assert keyboard.resize_keyboard is True
-        (row,) = keyboard.keyboard
-        (button,) = row
-        assert button.text == "📱 Лента вакансий"
-        assert button.web_app.url == url
+        assert keyboard.is_persistent is True
+        ((button,),) = keyboard.keyboard
+        assert button.text == "Меню"
+        assert button.web_app is None
 
 
-def test_start_sends_persistent_webapp_keyboard_and_commands_menu_button(tmp_path):
-    from aiogram.types import MenuButtonCommands
+def test_start_sends_webapp_menu_button_and_menu_reply_keyboard(tmp_path):
+    from aiogram.types import MenuButtonWebApp
 
     from jobhunt.bot.app import publish_bot_menu
+    from jobhunt.bot.keyboards import SHUTTER_BUTTON_TEXT
 
     url = "https://example.net/app/"
     settings = Settings()
@@ -192,8 +192,6 @@ def test_start_sends_persistent_webapp_keyboard_and_commands_menu_button(tmp_pat
     bot = MenuBot()
     dispatcher, db_path = make_dispatcher(tmp_path, webapp_url=url)
     db = DB(db_path)
-    from jobhunt.db import UserSettings
-
     db.save_user_settings(
         UserSettings(user_id=777, city="omsk", remote=False, job_types=("it",), min_salary=40000)
     )
@@ -205,15 +203,15 @@ def test_start_sends_persistent_webapp_keyboard_and_commands_menu_button(tmp_pat
 
     asyncio.run(run())
 
-    assert isinstance(bot.menu, MenuButtonCommands)
+    assert isinstance(bot.menu, MenuButtonWebApp)
+    assert bot.menu.text == SHUTTER_BUTTON_TEXT
+    assert bot.menu.web_app.url == url
     keyboards = reply_keyboards(bot)
     assert keyboards, "после /start должна прийти reply-клавиатура"
     keyboard = keyboards[-1]
     assert keyboard.is_persistent is True
-    (row,) = keyboard.keyboard
-    (button,) = row
-    assert button.text == "📱 Лента вакансий"
-    assert button.web_app.url == url
+    ((button,),) = keyboard.keyboard
+    assert button.text == "Меню"
 
 
 def test_known_user_gets_menu_and_settings_prefilled(tmp_path):
@@ -240,11 +238,11 @@ def test_known_user_gets_menu_and_settings_prefilled(tmp_path):
     menu = bot.sent[0][2]
     callbacks = [button.callback_data for row in menu.inline_keyboard for button in row]
     assert "settings" in callbacks
-    assert any("Шаг 1 из 4" in text and "галочкой" in text for text in texts)
-    location = bot.sent[1][2]
+    location = next(markup for _, text, markup in bot.sent if "Шаг 1 из 4" in text)
     marked = [button.text for row in location.inline_keyboard for button in row]
     assert "✅ Удалёнка" in marked
-    spheres = [button.text for row in bot.sent[-1][2].inline_keyboard for button in row]
+    spheres_text = [markup for _, text, markup in bot.sent if "Шаг 2" in text or "сфер" in text]
+    spheres = [button.text for row in spheres_text[-1].inline_keyboard for button in row]
     assert "✅ 💻 IT и интернет" in spheres
 
 

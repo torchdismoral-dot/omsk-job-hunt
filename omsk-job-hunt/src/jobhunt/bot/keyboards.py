@@ -19,14 +19,13 @@ MODE_LABELS = {
 SALARY_CHOICES = (30000, 40000, 55000, 80000)
 DONATION_STARS = (50, 100, 500)
 SHUTTER_BUTTON_TEXT = "📱 Лента вакансий"
-SHUTTER_HINT = "Лента вакансий — кнопка внизу экрана."
+MENU_BUTTON_LABEL = "Меню"
+MENU_HINT = "«Меню» внизу — список команд. Синяя кнопка слева — лента вакансий."
 
 
-def webapp_reply_keyboard(webapp_url: str | None) -> ReplyKeyboardMarkup | None:
-    if not webapp_url:
-        return None
+def menu_reply_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=SHUTTER_BUTTON_TEXT, web_app=WebAppInfo(url=webapp_url))]],
+        keyboard=[[KeyboardButton(text=MENU_BUTTON_LABEL)]],
         resize_keyboard=True,
         is_persistent=True,
     )

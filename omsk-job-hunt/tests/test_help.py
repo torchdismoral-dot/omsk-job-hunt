@@ -3,7 +3,7 @@ from __future__ import annotations
 from aiogram.types import ReplyKeyboardMarkup
 
 from jobhunt.bot.help import ADMIN_COMMANDS, USER_COMMANDS, commands_for, help_text
-from jobhunt.bot.keyboards import main_menu_keyboard, webapp_reply_keyboard
+from jobhunt.bot.keyboards import MENU_BUTTON_LABEL, main_menu_keyboard, menu_reply_keyboard
 
 
 def test_user_help_has_no_admin_commands():
@@ -41,9 +41,11 @@ def test_main_menu_has_help_button():
     assert "help" in callbacks
 
 
-def test_reply_shutter_button_needs_https_url():
-    assert webapp_reply_keyboard(None) is None
-    keyboard = webapp_reply_keyboard("https://example.test/miniapp/")
+def test_menu_reply_keyboard_has_single_menu_button():
+    keyboard = menu_reply_keyboard()
     assert isinstance(keyboard, ReplyKeyboardMarkup)
-    button = keyboard.keyboard[0][0]
-    assert button.web_app.url == "https://example.test/miniapp/"
+    assert keyboard.resize_keyboard is True
+    assert keyboard.is_persistent is True
+    ((button,),) = keyboard.keyboard
+    assert button.text == MENU_BUTTON_LABEL == "Меню"
+    assert button.web_app is None
