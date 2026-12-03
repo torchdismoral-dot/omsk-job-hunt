@@ -89,9 +89,17 @@ function formatSalary(salary) {
   return null;
 }
 
+function localIsoDay(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 function formatDate(iso) {
-  const date = iso ? new Date(iso) : null;
-  if (!date || Number.isNaN(date.getTime())) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  if (!match) return '';
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (Number.isNaN(date.getTime())) return '';
+  if (match[0] === localIsoDay(new Date())) return 'Сегодня';
   return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 }
 

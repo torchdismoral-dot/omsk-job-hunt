@@ -43,12 +43,27 @@ def test_title_is_escaped():
     assert "<b>смены</b>" not in out
 
 
-def test_company_and_facts_rendered():
+def test_company_italic_and_salary_bold_on_own_line():
     out = vacancy_html(3, V())
-    assert "ООО Тест" in out
-    assert "от 50 000 ₽" in out
+    assert "<i>ООО Тест</i>" in out
+    assert out.splitlines()[1] == "<i>ООО Тест</i>"
+    assert out.splitlines()[2] == "<b>от 50 000 ₽</b>"
     assert "25.11" in out
     assert "https://example.org/1" not in out
+
+
+def test_published_today_shown_as_today():
+    from datetime import date
+
+    from jobhunt.render import date_text
+
+    assert date_text(V(published_at=date.today().isoformat())) == "сегодня"
+    assert date_text(V(published_at="2020-01-02")) == "02.01"
+
+
+def test_company_is_escaped_inside_italic():
+    out = vacancy_html(1, V(company="<script>"))
+    assert "<i>&lt;script&gt;</i>" in out
 
 
 def test_each_vacancy_gets_open_button():

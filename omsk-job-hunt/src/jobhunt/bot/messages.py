@@ -6,7 +6,7 @@ from typing import NamedTuple
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from ..normalize import Vacancy
-from ..render import facts_text
+from ..render import details_text, money_text
 
 MAX_MESSAGE = 4000
 PER_MESSAGE = 8
@@ -51,10 +51,12 @@ STATS_FAILED_TEXT = "Не удалось прочитать статистику
 
 
 def vacancy_html(index: int, vacancy: Vacancy, home: tuple[float, float] | None = None) -> str:
-    head = f"<b>{index}. {html.escape(vacancy.title)}</b>"
+    lines = [f"<b>{index}. {html.escape(vacancy.title)}</b>"]
     if vacancy.company:
-        head += f" — {html.escape(vacancy.company)}"
-    return f"{head}\n{html.escape(facts_text(vacancy, home))}"
+        lines.append(f"<i>{html.escape(vacancy.company)}</i>")
+    lines.append(f"<b>{html.escape(money_text(vacancy))}</b>")
+    lines.append(html.escape(details_text(vacancy, home)))
+    return "\n".join(lines)
 
 
 def open_keyboard(indexed: list[tuple[int, Vacancy]]) -> InlineKeyboardMarkup | None:

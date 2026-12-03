@@ -13,7 +13,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramNetworkError
 from aiogram.methods import GetUpdates
-from aiogram.types import BotCommandScopeChat, MenuButtonWebApp, Update, WebAppInfo
+from aiogram.types import BotCommandScopeChat, MenuButtonCommands, Update
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from ..config import (
@@ -253,11 +253,8 @@ def build_bot(token: str, settings: Settings) -> Bot:
     )
 
 
-MENU_BUTTON_TEXT = "Меню"
-
-
 async def publish_bot_menu(bot: Bot, settings: Settings) -> None:
-    """Команды в меню Telegram и постоянная кнопка шторки.
+    """Список команд в меню Telegram. Шторка открывается inline-кнопкой в сообщении.
 
     Админские команды видны только администратору: для него отдельный scope по chat_id.
     Ошибка Telegram здесь не должна ронять запуск, поэтому не пробрасываем.
@@ -269,12 +266,7 @@ async def publish_bot_menu(bot: Bot, settings: Settings) -> None:
                 commands_for(is_admin=True),
                 scope=BotCommandScopeChat(chat_id=settings.admin_id),
             )
-        if settings.webapp.url:
-            await bot.set_chat_menu_button(
-                menu_button=MenuButtonWebApp(
-                    text=MENU_BUTTON_TEXT, web_app=WebAppInfo(url=settings.webapp.url)
-                )
-            )
+        await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
     except Exception:
         log.exception("не удалось опубликовать меню бота")
 

@@ -109,18 +109,57 @@ def test_webapp_url_is_read_from_env(tmp_path, monkeypatch):
     ]
 
 
-def test_chat_menu_button_is_labelled_menu():
+def test_main_menu_has_bottom_webapp_keyboard_and_commands_menu_button():
     import asyncio
 
-    from jobhunt.bot.app import MENU_BUTTON_TEXT, publish_bot_menu
+    from aiogram.types import KeyboardButton, MenuButtonCommands, ReplyKeyboardMarkup
+
+    from jobhunt.bot.app import publish_bot_menu
+    from jobhunt.bot.keyboards import webapp_reply_keyboard
+    from jobhunt.config import Settings
+
+    url = "https://example.net/app/"
+    keyboard = webapp_reply_keyboard(url)
+    assert isinstance(keyboard, ReplyKeyboardMarkup)
+    assert keyboard.resize_keyboard is True
+    (row,) = keyboard.keyboard
+    (button,) = row
+    assert isinstance(button, KeyboardButton)
+    assert button.text == SHUTTER_BUTTON_TEXT == "📱 Лента вакансий"
+    assert button.web_app.url == url
+
+    class FakeBot:
+        menu = None
+
+        async def set_my_commands(self, commands, scope=None):
+            pass
+
+        async def set_chat_menu_button(self, menu_button):
+            self.menu = menu_button
+
+    settings = Settings()
+    settings.admin_id = 0
+    settings.webapp.url = url
+    bot = FakeBot()
+    asyncio.run(publish_bot_menu(bot, settings))
+    assert isinstance(bot.menu, MenuButtonCommands)
+
+
+def test_chat_menu_button_is_commands_list():
+    import asyncio
+
+    from aiogram.types import MenuButtonCommands
+
+    from jobhunt.bot.app import publish_bot_menu
     from jobhunt.config import Settings
 
     class FakeBot:
         def __init__(self):
             self.menu = None
+            self.command_sets = []
 
-        async def set_my_commands(self, *args, **kwargs):
-            pass
+        async def set_my_commands(self, commands, scope=None):
+            self.command_sets.append([c.command for c in commands])
 
         async def set_chat_menu_button(self, menu_button):
             self.menu = menu_button
@@ -130,6 +169,7 @@ def test_chat_menu_button_is_labelled_menu():
     settings.webapp.url = "https://example.net/app/"
     bot = FakeBot()
     asyncio.run(publish_bot_menu(bot, settings))
-    assert MENU_BUTTON_TEXT == "Меню"
-    assert bot.menu.text == "Меню"
-    assert bot.menu.web_app.url == "https://example.net/app/"
+    assert isinstance(bot.menu, MenuButtonCommands)
+    assert bot.menu.web_app is None
+    assert "start" in bot.command_sets[0] and "settings" in bot.command_sets[0]
+    assert "refresh" not in bot.command_sets[0]

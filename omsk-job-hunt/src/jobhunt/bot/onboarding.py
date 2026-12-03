@@ -128,6 +128,9 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
             summary(prefs, has_vacancies=bool(found)),
             reply_markup=main_menu_keyboard(prefs.digest_enabled, settings.webapp.url),
         )
+        shutter = webapp_reply_keyboard(settings.webapp.url)
+        if shutter is not None:
+            await message.answer(SHUTTER_HINT, reply_markup=shutter)
         if found:
             await send_slice(message, settings, db_path, "date", 0, prefs, limit=5)
 
@@ -269,20 +272,27 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
         await callback.answer()
         await finish_onboarding(callback.message, callback.from_user.id, state)
 
-    @router.callback_query(F.data == "settings")
-    async def open_settings(callback: CallbackQuery, state: FSMContext) -> None:
-        prefs = prefs_for(callback.from_user.id)
-        await callback.answer()
+    async def open_settings(message: Message, user_id: int, state: FSMContext) -> None:
+        prefs = prefs_for(user_id)
         if prefs is None:
             await state.set_state(Onboarding.start)
-            await callback.message.answer(WELCOME, reply_markup=onboarding_start_keyboard())
+            await message.answer(WELCOME, reply_markup=onboarding_start_keyboard())
             return
         await prefill(state, prefs)
         await state.set_state(Onboarding.location)
-        await callback.message.answer(
+        await message.answer(
             "Настройки. Шаг 1 из 4. Где искать? Текущий выбор отмечен галочкой.",
             reply_markup=settings_keyboard(prefs.city, prefs.remote),
         )
+
+    @router.message(Command("settings"))
+    async def settings_command(message: Message, state: FSMContext) -> None:
+        await open_settings(message, message.from_user.id, state)
+
+    @router.callback_query(F.data == "settings")
+    async def settings_button(callback: CallbackQuery, state: FSMContext) -> None:
+        await callback.answer()
+        await open_settings(callback.message, callback.from_user.id, state)
 
     @router.callback_query(F.data == "settings:reset")
     async def reset_settings(callback: CallbackQuery, state: FSMContext) -> None:

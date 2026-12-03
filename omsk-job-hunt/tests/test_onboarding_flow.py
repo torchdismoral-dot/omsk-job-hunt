@@ -4,7 +4,7 @@ import time
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Update
+from aiogram.types import ReplyKeyboardMarkup, Update
 
 from jobhunt.bot.handlers import build_router
 from jobhunt.bot.storage import SQLiteStorage
@@ -49,12 +49,18 @@ class RecordingBot(Bot):
         return True
 
 
-def make_dispatcher(tmp_path, fsm_path=None):
+def make_dispatcher(tmp_path, fsm_path=None, webapp_url=None):
     db_path = str(tmp_path / "t.db")
     storage = SQLiteStorage(fsm_path) if fsm_path else MemoryStorage()
     dispatcher = Dispatcher(storage=storage)
-    dispatcher.include_router(build_router(Settings(), db_path))
+    settings = Settings()
+    settings.webapp.url = webapp_url
+    dispatcher.include_router(build_router(settings, db_path))
     return dispatcher, db_path
+
+
+def reply_keyboards(bot):
+    return [m for _, _, m in bot.sent if isinstance(m, ReplyKeyboardMarkup)]
 
 
 def message_update(bot, update_id, text):
@@ -133,6 +139,35 @@ def test_new_user_full_onboarding(tmp_path):
     assert prefs.min_salary == 55000
     assert prefs.job_types == ("it", "logistics")
     assert "продаж" in prefs.stop_words
+
+
+def test_bottom_shutter_keyboard_sent_after_onboarding_and_on_start(tmp_path):
+    url = "https://example.net/app/"
+    bot = RecordingBot()
+    dispatcher, _ = make_dispatcher(tmp_path, webapp_url=url)
+    steps = [
+        message_update(bot, 1, "/start"),
+        callback_update(bot, 2, "ob:go"),
+        callback_update(bot, 3, "ob:loc:all"),
+        callback_update(bot, 4, "ob:jt:done"),
+        callback_update(bot, 5, "ob:sw:done"),
+        callback_update(bot, 6, "ob:sal:55000"),
+        message_update(bot, 7, "/start"),
+    ]
+
+    async def run():
+        for update in steps:
+            await dispatcher.feed_update(bot, update)
+
+    asyncio.run(run())
+    keyboards = reply_keyboards(bot)
+    assert len(keyboards) == 2, "клавиатура должна прийти после онбординга и после /start"
+    for keyboard in keyboards:
+        assert keyboard.resize_keyboard is True
+        (row,) = keyboard.keyboard
+        (button,) = row
+        assert button.text == "📱 Лента вакансий"
+        assert button.web_app.url == url
 
 
 def test_known_user_gets_menu_and_settings_prefilled(tmp_path):

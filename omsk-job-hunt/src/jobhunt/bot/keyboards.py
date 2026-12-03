@@ -23,7 +23,6 @@ SHUTTER_HINT = "Лента вакансий — кнопка внизу экра
 
 
 def webapp_reply_keyboard(webapp_url: str | None) -> ReplyKeyboardMarkup | None:
-    # Только reply-кнопка отдаёт шторке возможность sendData; inline web_app — нет.
     if not webapp_url:
         return None
     return ReplyKeyboardMarkup(
