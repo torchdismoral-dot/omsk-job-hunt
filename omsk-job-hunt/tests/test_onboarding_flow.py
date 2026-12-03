@@ -170,6 +170,52 @@ def test_bottom_shutter_keyboard_sent_after_onboarding_and_on_start(tmp_path):
         assert button.web_app.url == url
 
 
+def test_start_sends_persistent_webapp_keyboard_and_commands_menu_button(tmp_path):
+    from aiogram.types import MenuButtonCommands
+
+    from jobhunt.bot.app import publish_bot_menu
+
+    url = "https://example.net/app/"
+    settings = Settings()
+    settings.admin_id = 0
+    settings.webapp.url = url
+
+    class MenuBot(RecordingBot):
+        menu = None
+
+        async def set_my_commands(self, commands, scope=None):
+            pass
+
+        async def set_chat_menu_button(self, menu_button):
+            self.menu = menu_button
+
+    bot = MenuBot()
+    dispatcher, db_path = make_dispatcher(tmp_path, webapp_url=url)
+    db = DB(db_path)
+    from jobhunt.db import UserSettings
+
+    db.save_user_settings(
+        UserSettings(user_id=777, city="omsk", remote=False, job_types=("it",), min_salary=40000)
+    )
+    db.close()
+
+    async def run():
+        await publish_bot_menu(bot, settings)
+        await dispatcher.feed_update(bot, message_update(bot, 1, "/start"))
+
+    asyncio.run(run())
+
+    assert isinstance(bot.menu, MenuButtonCommands)
+    keyboards = reply_keyboards(bot)
+    assert keyboards, "после /start должна прийти reply-клавиатура"
+    keyboard = keyboards[-1]
+    assert keyboard.is_persistent is True
+    (row,) = keyboard.keyboard
+    (button,) = row
+    assert button.text == "📱 Лента вакансий"
+    assert button.web_app.url == url
+
+
 def test_known_user_gets_menu_and_settings_prefilled(tmp_path):
     bot = RecordingBot()
     dispatcher, db_path = make_dispatcher(tmp_path)
