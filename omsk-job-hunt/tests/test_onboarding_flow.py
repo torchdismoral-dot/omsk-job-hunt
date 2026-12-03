@@ -141,7 +141,7 @@ def test_new_user_full_onboarding(tmp_path):
     assert "продаж" in prefs.stop_words
 
 
-def test_menu_reply_keyboard_sent_after_onboarding_and_on_start(tmp_path):
+def test_no_reply_keyboard_after_onboarding_or_start(tmp_path):
     bot = RecordingBot()
     dispatcher, _ = make_dispatcher(tmp_path)
     steps = [
@@ -159,59 +159,7 @@ def test_menu_reply_keyboard_sent_after_onboarding_and_on_start(tmp_path):
             await dispatcher.feed_update(bot, update)
 
     asyncio.run(run())
-    keyboards = reply_keyboards(bot)
-    assert len(keyboards) == 2, "клавиатура «Меню» должна прийти после онбординга и после /start"
-    for keyboard in keyboards:
-        assert keyboard.resize_keyboard is True
-        assert keyboard.is_persistent is True
-        ((button,),) = keyboard.keyboard
-        assert button.text == "Меню"
-        assert button.web_app is None
-
-
-def test_start_sends_webapp_menu_button_and_menu_reply_keyboard(tmp_path):
-    from aiogram.types import MenuButtonWebApp
-
-    from jobhunt.bot.app import publish_bot_menu
-    from jobhunt.bot.keyboards import SHUTTER_BUTTON_TEXT
-
-    url = "https://example.net/app/"
-    settings = Settings()
-    settings.admin_id = 0
-    settings.webapp.url = url
-
-    class MenuBot(RecordingBot):
-        menu = None
-
-        async def set_my_commands(self, commands, scope=None):
-            pass
-
-        async def set_chat_menu_button(self, menu_button):
-            self.menu = menu_button
-
-    bot = MenuBot()
-    dispatcher, db_path = make_dispatcher(tmp_path, webapp_url=url)
-    db = DB(db_path)
-    db.save_user_settings(
-        UserSettings(user_id=777, city="omsk", remote=False, job_types=("it",), min_salary=40000)
-    )
-    db.close()
-
-    async def run():
-        await publish_bot_menu(bot, settings)
-        await dispatcher.feed_update(bot, message_update(bot, 1, "/start"))
-
-    asyncio.run(run())
-
-    assert isinstance(bot.menu, MenuButtonWebApp)
-    assert bot.menu.text == SHUTTER_BUTTON_TEXT
-    assert bot.menu.web_app.url == url
-    keyboards = reply_keyboards(bot)
-    assert keyboards, "после /start должна прийти reply-клавиатура"
-    keyboard = keyboards[-1]
-    assert keyboard.is_persistent is True
-    ((button,),) = keyboard.keyboard
-    assert button.text == "Меню"
+    assert reply_keyboards(bot) == []
 
 
 def test_known_user_gets_menu_and_settings_prefilled(tmp_path):

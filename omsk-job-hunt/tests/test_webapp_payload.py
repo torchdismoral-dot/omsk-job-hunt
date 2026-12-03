@@ -142,6 +142,38 @@ def test_chat_menu_button_is_webapp_when_url_set():
     assert "refresh" not in bot.command_sets[0]
 
 
+def test_startup_publishes_user_and_admin_command_lists():
+    import asyncio
+
+    from jobhunt.bot.app import publish_bot_menu
+    from jobhunt.config import Settings
+
+    class FakeBot:
+        def __init__(self):
+            self.command_sets = []
+            self.scopes = []
+
+        async def set_my_commands(self, commands, scope=None):
+            self.command_sets.append([c.command for c in commands])
+            self.scopes.append(scope)
+
+        async def set_chat_menu_button(self, menu_button):
+            pass
+
+    settings = Settings()
+    settings.admin_id = 1318155081
+    settings.webapp.url = "https://example.net/app/"
+    bot = FakeBot()
+    asyncio.run(publish_bot_menu(bot, settings))
+    assert len(bot.command_sets) == 2
+    user_commands, admin_commands = bot.command_sets
+    assert bot.scopes[0] is None
+    assert bot.scopes[1].chat_id == 1318155081
+    assert {"start", "top", "settings", "help"} <= set(user_commands)
+    assert "refresh" not in user_commands
+    assert {"refresh", "stats"} <= set(admin_commands)
+
+
 def test_chat_menu_button_falls_back_to_commands_without_url():
     import asyncio
 

@@ -1,12 +1,6 @@
 from __future__ import annotations
 
-from aiogram.types import (
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    KeyboardButton,
-    ReplyKeyboardMarkup,
-    WebAppInfo,
-)
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from .prefs import LOCATIONS, STOP_GROUPS, format_salary, group_selected, location_key
 from ..filters import SPHERES
@@ -19,16 +13,6 @@ MODE_LABELS = {
 SALARY_CHOICES = (30000, 40000, 55000, 80000)
 DONATION_STARS = (50, 100, 500)
 SHUTTER_BUTTON_TEXT = "📱 Лента вакансий"
-MENU_BUTTON_LABEL = "Меню"
-MENU_HINT = "«Меню» внизу — список команд. Синяя кнопка слева — лента вакансий."
-
-
-def menu_reply_keyboard() -> ReplyKeyboardMarkup:
-    return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=MENU_BUTTON_LABEL)]],
-        resize_keyboard=True,
-        is_persistent=True,
-    )
 
 
 def main_menu_keyboard(
