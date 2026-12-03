@@ -14,7 +14,7 @@ PER_MESSAGE = 8
 
 
 def load(db: DB, settings: Settings, prefs: UserSettings | None, mode: str):
-    vacancies = db.all()
+    vacancies = [vacancy for vacancy in db.all() if not vacancy.red_flags]
     if prefs is not None:
         vacancies = [vacancy for vacancy in vacancies if matches_user(vacancy, prefs)]
     return rank(vacancies, mode, settings.home)
@@ -50,7 +50,7 @@ async def send_slice(
         home=settings.home,
         per_message=min(limit, PER_MESSAGE),
     ):
-        await message.answer(page)
+        await message.answer(page.text, reply_markup=page.keyboard)
     if limit == PAGE and offset + PAGE < len(vacancies):
         await message.answer(
             f"{MODE_LABELS.get(mode, mode)}: показано {offset + len(window)} из {len(vacancies)}",

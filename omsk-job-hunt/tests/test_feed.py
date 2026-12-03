@@ -48,3 +48,11 @@ def test_load_filters_by_stop_words_and_salary(tmp_path):
 def test_load_without_prefs_returns_everything(tmp_path):
     db = make_db(tmp_path)
     assert len(load(db, Settings(), None, "date")) == 5
+
+
+def test_load_hides_vacancies_with_flags_even_without_prefs(tmp_path):
+    db = make_db(tmp_path)
+    flagged = V("s:6", title="Взыскание долгов")
+    flagged.red_flags = ["взыскан"]
+    db.upsert(flagged)
+    assert "Взыскание долгов" not in [v.title for v in load(db, Settings(), None, "date")]

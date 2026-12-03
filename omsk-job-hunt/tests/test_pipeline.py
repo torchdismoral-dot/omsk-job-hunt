@@ -61,10 +61,8 @@ def test_result_stays_within_filters():
         assert vacancy.salary_from is None or vacancy.salary_from >= settings.filters.salary_min
 
 
-def test_stop_word_vacancy_kept_with_flag():
-    result = build([fake_superjob(profession="Менеджер по продажам")], [], Settings())
-    assert len(result) == 1
-    assert "продаж" in result[0].red_flags
+def test_stop_word_vacancy_dropped():
+    assert build([fake_superjob(profession="Менеджер по продажам")], [], Settings()) == []
 
 
 def test_far_vacancy_dropped():
@@ -139,10 +137,8 @@ def test_hh_title_drop_word_works():
     assert build([], [], Settings(), [fake_hh(vacancyId=8, name="Дворник")]) == []
 
 
-def test_hh_stop_word_keeps_vacancy_with_flag():
-    result = build([], [], Settings(), [fake_hh(vacancyId=9, name="Менеджер по продажам")])
-    assert len(result) == 1
-    assert "продаж" in result[0].red_flags
+def test_hh_stop_word_vacancy_dropped():
+    assert build([], [], Settings(), [fake_hh(vacancyId=9, name="Менеджер по продажам")]) == []
 
 
 def test_build_from_real_fixture_stays_within_filters():

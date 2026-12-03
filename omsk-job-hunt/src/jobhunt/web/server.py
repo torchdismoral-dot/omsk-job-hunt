@@ -8,10 +8,22 @@ from pathlib import Path
 
 from aiohttp import web
 
+from dataclasses import dataclass
+
 from ..config import Settings
+from . import api as api_module
 from .meta import build_meta
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ApiDeps:
+    """Всё, что нужно JSON API: токен для проверки initData, настройки и путь к базе."""
+
+    bot_token: str
+    settings: Settings
+    db_path: str
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -88,7 +100,10 @@ async def trailing_slash(request: web.Request) -> web.Response:
     raise web.HTTPMovedPermanently(MINIAPP_PATH)
 
 
-def create_app(static_dir: Path | str | None = None) -> web.Application:
+def create_app(
+    static_dir: Path | str | None = None,
+    api: ApiDeps | None = None,
+) -> web.Application:
     application = web.Application()
     application[STATIC_KEY] = Path(static_dir or STATIC_DIR)
     application.router.add_get(HEALTH_PATH, healthz)
@@ -97,6 +112,8 @@ def create_app(static_dir: Path | str | None = None) -> web.Application:
     application.router.add_get(MINIAPP_PATH.rstrip("/"), trailing_slash)
     application.router.add_get(f"{MINIAPP_PATH}{META_NAME}", meta)
     application.router.add_get(f"{MINIAPP_PATH}{{name}}", static_file)
+    if api is not None:
+        api_module.register(application, api.bot_token, api.settings, api.db_path)
     return application
 
 
@@ -139,7 +156,7 @@ async def stop_webapp(runner: web.AppRunner | None) -> None:
         log.exception("HTTP-сервер не остановился корректно")
 
 
-async def start_webapp(settings: Settings) -> web.AppRunner | None:
+async def start_webapp(settings: Settings, api: ApiDeps | None = None) -> web.AppRunner | None:
     """None, если Mini App выключен или порт не освободился: бот важнее шторки."""
     webapp = settings.webapp
     if not webapp.enabled:
@@ -147,7 +164,7 @@ async def start_webapp(settings: Settings) -> web.AppRunner | None:
         return None
     port = resolve_port(webapp.port)
     try:
-        runner = await start(port)
+        runner = await start(port, app=create_app(api=api))
     except OSError as error:
         log.error("HTTP-сервер на %d не поднялся (%s) — работаю только как бот", port, error)
         return None

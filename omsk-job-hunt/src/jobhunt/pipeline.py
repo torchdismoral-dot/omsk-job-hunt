@@ -51,6 +51,8 @@ def build(raw_superjob, raw_trudvsem, settings: Settings, raw_hh=()) -> list[Vac
             return
         seen.add(vacancy.key)
         vacancy.red_flags = find_flags(vacancy, settings.filters.stop_words)
+        if vacancy.red_flags:
+            return
         if is_relevant(vacancy, settings.filters, settings.home):
             result.append(vacancy)
 

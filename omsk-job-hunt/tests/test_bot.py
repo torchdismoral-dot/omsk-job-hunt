@@ -48,27 +48,34 @@ def test_company_and_facts_rendered():
     assert "ООО Тест" in out
     assert "от 50 000 ₽" in out
     assert "25.11" in out
-    assert "https://example.org/1" in out
+    assert "https://example.org/1" not in out
+
+
+def test_each_vacancy_gets_open_button():
+    page = render_pages([V(key="hh:1", source="hh"), V(key="superjob:2", source="superjob", url="https://example.org/2")])[0]
+    buttons = [row[0] for row in page.keyboard.inline_keyboard]
+    assert [b.text for b in buttons] == ["1. Открыть на hh.ru", "2. Открыть на SuperJob"]
+    assert [b.url for b in buttons] == ["https://example.org/1", "https://example.org/2"]
 
 
 def test_pages_split_by_eight():
     vacancies = [V(key=str(i)) for i in range(20)]
     pages = render_pages(vacancies)
     assert len(pages) == 3
-    assert pages[0].startswith("<b>1. ")
-    assert "<b>9. " in pages[1]
-    assert "<b>17. " in pages[2]
+    assert pages[0].text.startswith("<b>1. ")
+    assert "<b>9. " in pages[1].text
+    assert "<b>17. " in pages[2].text
 
 
 def test_numbering_continues_from_offset():
     pages = render_pages([V(key=str(i)) for i in range(4)], start_index=11)
-    assert pages[0].startswith("<b>11. ")
+    assert pages[0].text.startswith("<b>11. ")
 
 
 def test_page_fits_telegram_limit():
     vacancies = [V(title="Очень длинное название вакансии " * 5) for _ in range(20)]
     for page in render_pages(vacancies):
-        assert len(page) < 4096
+        assert len(page.text) < 4096
 
 
 def test_modes_keyboard_callbacks():

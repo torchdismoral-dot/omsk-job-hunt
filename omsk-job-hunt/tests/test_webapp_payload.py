@@ -107,3 +107,29 @@ def test_webapp_url_is_read_from_env(tmp_path, monkeypatch):
     assert [btn.web_app.url for btn in webapp_buttons] == [
         "https://omwork-moralcode.msk1.amvera.tech/"
     ]
+
+
+def test_chat_menu_button_is_labelled_menu():
+    import asyncio
+
+    from jobhunt.bot.app import MENU_BUTTON_TEXT, publish_bot_menu
+    from jobhunt.config import Settings
+
+    class FakeBot:
+        def __init__(self):
+            self.menu = None
+
+        async def set_my_commands(self, *args, **kwargs):
+            pass
+
+        async def set_chat_menu_button(self, menu_button):
+            self.menu = menu_button
+
+    settings = Settings()
+    settings.admin_id = 0
+    settings.webapp.url = "https://example.net/app/"
+    bot = FakeBot()
+    asyncio.run(publish_bot_menu(bot, settings))
+    assert MENU_BUTTON_TEXT == "Меню"
+    assert bot.menu.text == "Меню"
+    assert bot.menu.web_app.url == "https://example.net/app/"

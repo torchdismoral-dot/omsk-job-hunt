@@ -24,7 +24,7 @@ from ..config import (
 )
 from ..db import DB, persistence_warning
 from ..pipeline import refresh
-from ..web.server import start_webapp, stop_webapp
+from ..web.server import ApiDeps, start_webapp, stop_webapp
 from .digest import send_digests
 from .handlers import build_router
 from .help import commands_for
@@ -242,12 +242,18 @@ def build_session(settings: Settings) -> AiohttpSession:
 
 
 def build_bot(token: str, settings: Settings) -> Bot:
-    """Бот с сессией из build_session; parse_mode=HTML — как до появления прокси."""
+    """Бот с сессией из build_session; parse_mode=HTML — как до появления прокси.
+
+    Превью ссылок выключено глобально: выдача и дайджест шлют ссылки кнопками.
+    """
     return Bot(
         token=token,
         session=build_session(settings),
-        default=DefaultBotProperties(parse_mode="HTML"),
+        default=DefaultBotProperties(parse_mode="HTML", link_preview_is_disabled=True),
     )
+
+
+MENU_BUTTON_TEXT = "Меню"
 
 
 async def publish_bot_menu(bot: Bot, settings: Settings) -> None:
@@ -266,7 +272,7 @@ async def publish_bot_menu(bot: Bot, settings: Settings) -> None:
         if settings.webapp.url:
             await bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
-                    text="Настройки", web_app=WebAppInfo(url=settings.webapp.url)
+                    text=MENU_BUTTON_TEXT, web_app=WebAppInfo(url=settings.webapp.url)
                 )
             )
     except Exception:
@@ -324,7 +330,7 @@ async def main() -> None:
     bootstrap.add_done_callback(background.discard)
     # HTTP-сервер шторки стартует до polling: Amvera проверяет живость по порту,
     # а отказ поднять порт не должен оставлять бота без связи с Telegram.
-    runner = await start_webapp(settings)
+    runner = await start_webapp(settings, ApiDeps(bot_token=token, settings=settings, db_path=db_path))
     await publish_bot_menu(bot, settings)
     try:
         await poll_forever(bot, dispatcher, polling_timeout=settings.polling_timeout)

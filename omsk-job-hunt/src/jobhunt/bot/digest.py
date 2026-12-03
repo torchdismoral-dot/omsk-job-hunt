@@ -16,7 +16,7 @@ DIGEST_LIMIT = 5
 def pick(db: DB, settings: Settings, user_id: int, limit: int = DIGEST_LIMIT):
     """Свежие вакансии, которых этому пользователю ещё не присылали."""
     prefs = db.get_user_settings(user_id)
-    pool = db.unsent(user_id)
+    pool = [vacancy for vacancy in db.unsent(user_id) if not vacancy.red_flags]
     if prefs is not None:
         pool = [vacancy for vacancy in pool if matches_user(vacancy, prefs)]
     return rank(pool, "date", settings.home)[:limit]
@@ -28,7 +28,7 @@ async def send_digest(bot, db: DB, settings: Settings, user_id: int,
     if not chosen:
         return 0
     for page in render_pages(chosen, home=settings.home):
-        await bot.send_message(user_id, page)
+        await bot.send_message(user_id, page.text, reply_markup=page.keyboard)
     db.mark_sent([vacancy.key for vacancy in chosen], user_id)
     return len(chosen)
 

@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 import html
+from typing import NamedTuple
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from ..normalize import Vacancy
 from ..render import facts_text
 
 MAX_MESSAGE = 4000
 PER_MESSAGE = 8
+SITE_NAMES = {"hh": "hh.ru", "superjob": "SuperJob", "trudvsem": "trudvsem.ru"}
+
+
+class Page(NamedTuple):
+    text: str
+    keyboard: InlineKeyboardMarkup | None
+
 
 EMPTY_FEED_TEXT = (
     "По твоим фильтрам пока пусто 😔\n"
@@ -44,7 +54,21 @@ def vacancy_html(index: int, vacancy: Vacancy, home: tuple[float, float] | None 
     head = f"<b>{index}. {html.escape(vacancy.title)}</b>"
     if vacancy.company:
         head += f" — {html.escape(vacancy.company)}"
-    return f"{head}\n{html.escape(facts_text(vacancy, home))}\n{vacancy.url}"
+    return f"{head}\n{html.escape(facts_text(vacancy, home))}"
+
+
+def open_keyboard(indexed: list[tuple[int, Vacancy]]) -> InlineKeyboardMarkup | None:
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=f"{index}. Открыть на {SITE_NAMES.get(vacancy.source, vacancy.source)}",
+                url=vacancy.url,
+            )
+        ]
+        for index, vacancy in indexed
+        if vacancy.url
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
 def render_pages(
@@ -52,13 +76,11 @@ def render_pages(
     start_index: int = 1,
     home: tuple[float, float] | None = None,
     per_message: int = PER_MESSAGE,
-) -> list[str]:
-    pages: list[str] = []
+) -> list[Page]:
+    pages: list[Page] = []
     for offset in range(0, len(vacancies), per_message):
         chunk = vacancies[offset : offset + per_message]
-        blocks = [
-            vacancy_html(start_index + offset + position, vacancy, home)
-            for position, vacancy in enumerate(chunk)
-        ]
-        pages.append("\n\n".join(blocks))
+        indexed = [(start_index + offset + position, vacancy) for position, vacancy in enumerate(chunk)]
+        text = "\n\n".join(vacancy_html(index, vacancy, home) for index, vacancy in indexed)
+        pages.append(Page(text=text, keyboard=open_keyboard(indexed)))
     return pages

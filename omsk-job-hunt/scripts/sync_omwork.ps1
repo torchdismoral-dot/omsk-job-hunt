@@ -21,7 +21,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $target = Join-Path $root 'omwork'
 
-foreach ($dir in 'src', 'tests', 'scripts') {
+foreach ($dir in 'src', 'tests', 'scripts', 'webapp-dist') {
     robocopy (Join-Path $root $dir) (Join-Path $target $dir) /MIR /XD __pycache__ .pytest_cache /NFL /NDL /NJH /NJS | Out-Null
     # robocopy возвращает 0-7 как успех; 8+ — настоящая ошибка
     if ($LASTEXITCODE -ge 8) { throw "robocopy ${dir}: код ошибки $LASTEXITCODE" }
