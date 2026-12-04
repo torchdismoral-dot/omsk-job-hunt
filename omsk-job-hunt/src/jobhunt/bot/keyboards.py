@@ -12,7 +12,7 @@ MODE_LABELS = {
 }
 SALARY_CHOICES = (30000, 40000, 55000, 80000)
 DONATION_STARS = (50, 100, 500)
-SHUTTER_BUTTON_TEXT = "📱 Лента вакансий"
+SHUTTER_BUTTON_TEXT = "🚀 Приложение"
 
 
 def main_menu_keyboard(
