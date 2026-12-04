@@ -2,13 +2,19 @@
 
 const API_BASE = 'https://omwork-moralcode.msk1.amvera.tech';
 const REQUEST_TIMEOUT_MS = 15000;
-const STATES = ['loading', 'welcome', 'error', 'feed', 'profile', 'analytics'];
+const STATES = ['loading', 'welcome', 'error', 'feed', 'profile', 'analytics', 'no-bot'];
+const BOT_LINK = 'https://t.me/omwork_bot';
 const PREMIUM_PRICE = 'Купить за 100 ₽';
 const PAYMENT_SOON = 'Оплата скоро появится';
 const TOAST_MS = 2200;
 const salaryLabel = (value) => `от ${value / 1000} тыс`;
 const EMPTY_DESCRIPTION = 'Описание скрыто работодателем. Нажмите, чтобы открыть на hh.ru';
 const FAVORITE_ERROR = 'Не удалось сохранить. Попробуй ещё раз.';
+const NETWORK_ERROR = 'Ошибка соединения с сервером. Попробуйте позже.';
+const SERVER_ERROR = 'Сервер ответил с ошибкой. Попробуйте позже.';
+const NO_INIT_DATA = 'Откройте это приложение через нашего бота @omwork_bot.';
+const SUMMARY_LABEL = '✨ ИИ-сводка';
+const SUMMARY_PREFIX = 'Что нужно знать: ';
 
 const $ = (id) => document.getElementById(id);
 
@@ -24,6 +30,12 @@ class ApiError extends Error {
   constructor(status) {
     super('HTTP ' + status);
     this.status = status;
+  }
+}
+
+class NetworkError extends Error {
+  constructor() {
+    super('network');
   }
 }
 
@@ -48,6 +60,12 @@ function showState(name) {
   });
 }
 
+function openBot() {
+  const app = webApp();
+  if (app && typeof app.openTelegramLink === 'function') app.openTelegramLink(BOT_LINK);
+  else window.open(BOT_LINK, '_blank', 'noopener');
+}
+
 function showError(message) {
   $('error-text').textContent = message;
   showState('error');
@@ -57,10 +75,8 @@ function errorText(error) {
   if (error instanceof ApiError && error.status === 401) {
     return 'Сессия устарела. Закрой шторку и открой её заново из чата.';
   }
-  if (error instanceof ApiError) {
-    return 'Сервер ответил с ошибкой. Попробуй чуть позже.';
-  }
-  return 'Нет связи с сервером. Проверь интернет и попробуй ещё раз.';
+  if (error instanceof ApiError) return SERVER_ERROR;
+  return NETWORK_ERROR;
 }
 
 async function call(path, body, method) {
@@ -74,9 +90,18 @@ async function call(path, body, method) {
     options.headers['Content-Type'] = 'application/json';
     options.body = JSON.stringify(body);
   }
-  const response = await fetch(API_BASE + path, options);
+  let response;
+  try {
+    response = await fetch(API_BASE + path, options);
+  } catch (error) {
+    throw new NetworkError();
+  }
   if (!response.ok) throw new ApiError(response.status);
-  return response.json();
+  try {
+    return await response.json();
+  } catch (error) {
+    throw new ApiError(response.status);
+  }
 }
 
 function plural(n, one, few, many) {
@@ -168,7 +193,9 @@ function buildCard(template, item) {
   }
 
   field('meta').textContent = [item.city, formatDate(item.published_at)].filter(Boolean).join(' · ');
-  field('description').textContent = plainText(item.description) || EMPTY_DESCRIPTION;
+  const description = plainText(item.description);
+  field('description').textContent = description || EMPTY_DESCRIPTION;
+  field('description').classList.toggle('italic', !description);
 
   const link = field('link');
   if (isHttps(item.url)) {
@@ -204,6 +231,9 @@ function buildCard(template, item) {
     icon.hidden = premium;
   });
   card.querySelector('[data-letter]').addEventListener('click', () => onLetterClick(item));
+  const summaryButton = card.querySelector('[data-summary]');
+  summaryButton.hidden = !description;
+  summaryButton.addEventListener('click', () => onSummaryClick(item, card));
 
   return card;
 }
@@ -493,6 +523,26 @@ async function showAnalytics() {
   }
 }
 
+function onSummaryClick(item, card) {
+  if (!premium) {
+    openPremiumModal();
+    return;
+  }
+  haptic();
+  const box = card.querySelector('[data-summary-text]');
+  box.textContent = 'Читаем вакансию…';
+  box.className = 'rounded-2xl bg-slate-50 p-4 text-sm leading-relaxed text-slate-600 dark:bg-white/5 dark:text-zinc-300';
+  box.hidden = false;
+  call('/api/vacancy_summary', { vacancy_id: item.key })
+    .then((data) => {
+      box.textContent = data.summary || '';
+    })
+    .catch((error) => {
+      box.textContent = errorText(error);
+      box.className = 'rounded-2xl bg-rose-50 p-4 text-sm leading-relaxed text-rose-600 dark:bg-rose-500/10 dark:text-rose-400';
+    });
+}
+
 function onLetterClick(item) {
   if (!premium) {
     openPremiumModal();
@@ -604,7 +654,7 @@ async function start() {
   const app = webApp();
   initData = app && app.initData ? app.initData : '';
   if (!initData) {
-    showError('Открой шторку из чата с ботом: без Telegram данные не загрузить.');
+    showState('no-bot');
     return;
   }
   try {
@@ -631,6 +681,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('refresh').addEventListener('click', start);
   $('retry').addEventListener('click', start);
   $('close-welcome').addEventListener('click', closeApp);
+  $('open-bot').addEventListener('click', openBot);
   $('reset-filters').addEventListener('click', resetFilters);
   document.querySelectorAll('[data-tab]').forEach((button) => {
     button.addEventListener('click', () => switchTab(button.dataset.tab));

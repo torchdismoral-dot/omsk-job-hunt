@@ -14,14 +14,15 @@ from aiohttp import web
 from ..bot.keyboards import SALARY_CHOICES
 from ..bot.referrals import REFERRAL_DAYS, invite_link
 from ..config import Settings
-from ..db import DB, UserSettings
+from ..db import DB, UserSettings, has_premium
 from ..filters import SPHERES, matches_user
 from ..ranker import rank
-from . import cover_letter
+from . import cover_letter, summary
 
 log = logging.getLogger(__name__)
 
 API_PREFIX = "/api"
+SUMMARY_PATH = f"{API_PREFIX}/vacancy_summary"
 AUTH_PATH = f"{API_PREFIX}/auth"
 VACANCIES_PATH = f"{API_PREFIX}/vacancies"
 FAVORITES_PATH = f"{API_PREFIX}/favorites"
@@ -86,13 +87,14 @@ def bearer_init_data(request: web.Request) -> str | None:
     return header[len(AUTH_HEADER_PREFIX) :].strip() or None
 
 
-def profile_json(prefs: UserSettings | None, user_id: int) -> dict:
+def profile_json(prefs: UserSettings | None, user_id: int, admin_id: int | None = None) -> dict:
+    premium = has_premium(prefs, user_id, admin_id)
     if prefs is None:
-        return {"user_id": user_id, "registered": False, "is_premium": False}
+        return {"user_id": user_id, "registered": False, "is_premium": premium}
     return {
         "user_id": user_id,
         "registered": True,
-        "is_premium": prefs.is_premium,
+        "is_premium": premium,
         "city": prefs.city,
         "remote": prefs.remote,
         "job_types": list(prefs.job_types),
@@ -230,7 +232,8 @@ async def auth(request: web.Request) -> web.Response:
         prefs = db.get_user_settings(user_id)
     finally:
         db.close()
-    return _json({"ok": True, "profile": profile_json(prefs, user_id)})
+    admin_id = request.app[SETTINGS_KEY].admin_id
+    return _json({"ok": True, "profile": profile_json(prefs, user_id, admin_id)})
 
 
 async def vacancies(request: web.Request) -> web.Response:
@@ -245,7 +248,7 @@ async def vacancies(request: web.Request) -> web.Response:
     db = DB(request.app[DB_PATH_KEY])
     try:
         prefs = db.get_user_settings(user_id)
-        premium = bool(prefs and prefs.is_premium)
+        premium = has_premium(prefs, user_id, settings.admin_id)
         hidden = frozenset() if premium else frozenset(
             db.recent_keys(early_cutoff(datetime.now(timezone.utc)))
         )
@@ -327,7 +330,7 @@ def premium_only(handler):
             prefs = db.get_user_settings(user_id)
         finally:
             db.close()
-        if not (prefs and prefs.is_premium):
+        if not has_premium(prefs, user_id, request.app[SETTINGS_KEY].admin_id):
             return _json({"error": "premium_required", "message": "Доступно только в Premium"}, status=403)
         request[PREMIUM_USER_KEY] = user_id
         return await handler(request)
@@ -356,6 +359,25 @@ async def generate_cover_letter(request: web.Request) -> web.Response:
         )
     )
     return _json({"ok": True, "vacancy_id": vacancy_id, "letter": letter})
+
+
+async def vacancy_summary(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "тело должно быть JSON")
+    vacancy_id = body.get("vacancy_id") if isinstance(body, dict) else None
+    if not isinstance(vacancy_id, str) or not vacancy_id:
+        return _error(400, "нужен vacancy_id")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        vacancy = db.get_vacancy(vacancy_id)
+    finally:
+        db.close()
+    if vacancy is None:
+        return _error(404, "вакансия не найдена")
+    text = await summary.generate(vacancy.description)
+    return _json({"ok": True, "vacancy_id": vacancy_id, "summary": text})
 
 
 def sphere_of(vacancy) -> str | None:
@@ -443,6 +465,7 @@ def register(
     application.router.add_get(FAVORITES_PATH, favorites)
     application.router.add_get(REFERRALS_PATH, referrals)
     application.router.add_post(COVER_LETTER_PATH, premium_only(generate_cover_letter))
+    application.router.add_post(SUMMARY_PATH, premium_only(vacancy_summary))
     application.router.add_get(SALARY_ANALYTICS_PATH, premium_only(salary_analytics))
     application.router.add_post(FAVORITE_PATH, add_favorite)
     application.router.add_delete(FAVORITE_PATH, remove_favorite)

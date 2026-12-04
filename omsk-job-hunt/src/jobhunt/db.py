@@ -140,6 +140,13 @@ def persistence_warning(db_path: str, container: bool | None = None) -> str | No
     )
 
 
+def has_premium(prefs: UserSettings | None, user_id: int, admin_id: int | None) -> bool:
+    """Premium по флагу или по сроку; админ — всегда, без покупки."""
+    if admin_id is not None and user_id == admin_id:
+        return True
+    return bool(prefs and prefs.is_premium)
+
+
 class DB:
     def __init__(self, path: str | Path = "jobhunt.db"):
         self.path = str(path)
