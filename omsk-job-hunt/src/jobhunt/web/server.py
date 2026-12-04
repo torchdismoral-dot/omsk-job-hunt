@@ -24,6 +24,7 @@ class ApiDeps:
     bot_token: str
     settings: Settings
     db_path: str
+    bot_username: str | None = None
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -113,7 +114,9 @@ def create_app(
     application.router.add_get(f"{MINIAPP_PATH}{META_NAME}", meta)
     application.router.add_get(f"{MINIAPP_PATH}{{name}}", static_file)
     if api is not None:
-        api_module.register(application, api.bot_token, api.settings, api.db_path)
+        api_module.register(
+            application, api.bot_token, api.settings, api.db_path, api.bot_username
+        )
     return application
 
 

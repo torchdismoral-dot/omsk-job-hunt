@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass
+
+import aiohttp
+
+log = logging.getLogger(__name__)
+
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+OPENAI_MODEL = "gpt-4o-mini"
+YANDEX_URL = "https://llm.api.cloud.yandex.net/foundationModels/v1/completion"
+LLM_TIMEOUT_SECONDS = 30
+DESCRIPTION_CHARS = 3000
+PROMPT_TEMPLATE = (
+    "Напиши короткое, цепляющее сопроводительное письмо на вакансию {title} в {company}. "
+    "Текст вакансии: {description}"
+)
+SYSTEM_PROMPT = (
+    "Ты помогаешь соискателю написать сопроводительное письмо на русском языке. "
+    "Пиши 4-6 предложений, без канцелярита, без выдуманного опыта, без подписи в конце."
+)
+
+
+@dataclass(frozen=True)
+class LetterSource:
+    title: str
+    company: str | None
+    description: str | None
+
+
+def build_prompt(source: LetterSource) -> str:
+    description = (source.description or "").strip()[:DESCRIPTION_CHARS]
+    return PROMPT_TEMPLATE.format(
+        title=source.title,
+        company=source.company or "компании",
+        description=description or "описание не указано",
+    )
+
+
+def template_letter(source: LetterSource) -> str:
+    company = source.company or "вашу компанию"
+    return (
+        f"Здравствуйте!\n\n"
+        f"Меня заинтересовала вакансия «{source.title}» в {company}. "
+        "Готов быстро включиться в работу, учиться и брать на себя задачи. "
+        "Буду рад обсудить детали и ответить на ваши вопросы.\n\n"
+        "Спасибо за внимание!"
+    )
+
+
+async def _openai(session: aiohttp.ClientSession, api_key: str, prompt: str) -> str:
+    payload = {
+        "model": OPENAI_MODEL,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    headers = {"Authorization": f"Bearer {api_key}"}
+    async with session.post(OPENAI_URL, json=payload, headers=headers) as response:
+        response.raise_for_status()
+        data = await response.json()
+    return data["choices"][0]["message"]["content"].strip()
+
+
+async def _yandex(session: aiohttp.ClientSession, api_key: str, folder_id: str, prompt: str) -> str:
+    payload = {
+        "modelUri": f"gpt://{folder_id}/yandexgpt-lite",
+        "completionOptions": {"temperature": 0.6, "maxTokens": "800"},
+        "messages": [
+            {"role": "system", "text": SYSTEM_PROMPT},
+            {"role": "user", "text": prompt},
+        ],
+    }
+    headers = {"Authorization": f"Api-Key {api_key}"}
+    async with session.post(YANDEX_URL, json=payload, headers=headers) as response:
+        response.raise_for_status()
+        data = await response.json()
+    return data["result"]["alternatives"][0]["message"]["text"].strip()
+
+
+async def generate(source: LetterSource) -> str:
+    """Письмо через LLM, если задан ключ; иначе шаблон. Сбой LLM тоже уходит в шаблон."""
+    openai_key = os.environ.get("OPENAI_API_KEY")
+    yandex_key = os.environ.get("YANDEX_GPT_KEY")
+    yandex_folder = os.environ.get("YANDEX_FOLDER_ID")
+    if not openai_key and not (yandex_key and yandex_folder):
+        return template_letter(source)
+
+    prompt = build_prompt(source)
+    timeout = aiohttp.ClientTimeout(total=LLM_TIMEOUT_SECONDS)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            if openai_key:
+                return await _openai(session, openai_key, prompt)
+            return await _yandex(session, yandex_key, yandex_folder, prompt)
+    except (aiohttp.ClientError, KeyError, IndexError, TypeError, ValueError) as error:
+        log.warning("LLM недоступна, отдаём шаблон: %s", error)
+        return template_letter(source)

@@ -13,11 +13,27 @@ tailwind.config = {
   }
 };
 
-function applyScheme() {
+const THEME_KEY = 'omwork-theme';
+const THEME_MODES = ['light', 'dark', 'system'];
+
+function readThemeMode() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    return THEME_MODES.includes(saved) ? saved : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function telegramIsDark() {
   const app = window.Telegram && window.Telegram.WebApp;
-  const dark = app && app.colorScheme
-    ? app.colorScheme === 'dark'
-    : window.matchMedia('(prefers-color-scheme: dark)').matches;
+  if (app && app.colorScheme) return app.colorScheme === 'dark';
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function applyScheme() {
+  const saved = readThemeMode();
+  const dark = saved === 'dark' || (saved !== 'light' && telegramIsDark());
   document.documentElement.classList.toggle('dark', dark);
 }
 

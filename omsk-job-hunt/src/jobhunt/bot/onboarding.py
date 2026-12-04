@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
@@ -12,6 +12,7 @@ from ..config import Settings
 from ..db import DB, UserSettings
 from ..filters import SPHERES
 from .feed import load, send_slice
+from .referrals import REFERRAL_DAYS, notify_inviter, parse_referrer
 from .keyboards import (
     SALARY_CHOICES,
     location_keyboard,
@@ -118,6 +119,7 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
         db = DB(db_path)
         try:
             db.save_user_settings(prefs)
+            reward = db.reward_referrer(user_id, REFERRAL_DAYS)
             found = load(db, settings, prefs, "date")
         finally:
             db.close()
@@ -126,13 +128,21 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
             summary(prefs, has_vacancies=bool(found)),
             reply_markup=main_menu_keyboard(prefs.digest_enabled, settings.webapp.url),
         )
+        if reward is not None:
+            await notify_inviter(message.bot, *reward)
         if found:
             await send_slice(message, settings, db_path, "date", 0, prefs, limit=5)
 
     @router.message(CommandStart())
-    async def start(message: Message, state: FSMContext) -> None:
+    async def start(message: Message, state: FSMContext, command: CommandObject) -> None:
         await state.clear()
         prefs = prefs_for(message.from_user.id)
+        inviter = parse_referrer(command.args, message.from_user.id) if prefs is None else None
+        db = DB(db_path)
+        try:
+            db.register_contact(message.from_user.id, referred_by=inviter)
+        finally:
+            db.close()
         if prefs is None:
             await state.set_state(Onboarding.start)
             await message.answer(WELCOME, reply_markup=onboarding_start_keyboard())

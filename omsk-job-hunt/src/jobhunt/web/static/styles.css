@@ -105,3 +105,77 @@
   opacity: 0.45;
   pointer-events: none;
 }
+
+.tab {
+  border-radius: 0.875rem;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #64748b;
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.tab.is-active {
+  color: #0f172a;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.12);
+}
+
+.dark .tab {
+  color: #a1a1aa;
+}
+
+.dark .tab.is-active {
+  color: #fafafa;
+  background: #27272a;
+  box-shadow: none;
+}
+
+.favorite {
+  color: #94a3b8;
+  transition: color 160ms ease, transform 120ms ease, background-color 160ms ease;
+}
+
+.favorite:hover {
+  background: rgb(15 23 42 / 0.05);
+}
+
+.favorite.is-on {
+  color: #ff4a2b;
+}
+
+.favorite.is-on svg {
+  fill: currentColor;
+}
+
+.dark .favorite {
+  color: #71717a;
+}
+
+.dark .favorite:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+
+.dark .favorite.is-on {
+  color: #ff7a5c;
+}
+
+.theme-option {
+  color: #475569;
+}
+
+.theme-option.is-active {
+  color: #0f172a;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.12);
+}
+
+.dark .theme-option {
+  color: #a1a1aa;
+}
+
+.dark .theme-option.is-active {
+  color: #fafafa;
+  background: #27272a;
+  box-shadow: none;
+}

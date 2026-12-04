@@ -2,14 +2,22 @@
 
 const API_BASE = 'https://omwork-moralcode.msk1.amvera.tech';
 const REQUEST_TIMEOUT_MS = 15000;
-const STATES = ['loading', 'welcome', 'error', 'feed'];
+const STATES = ['loading', 'welcome', 'error', 'feed', 'profile', 'analytics'];
+const PREMIUM_PRICE = 'Купить за 100 ₽';
+const PAYMENT_SOON = 'Оплата скоро появится';
+const TOAST_MS = 2200;
 const salaryLabel = (value) => `от ${value / 1000} тыс`;
+const EMPTY_DESCRIPTION = 'Описание скрыто работодателем. Нажмите, чтобы открыть на hh.ru';
+const FAVORITE_ERROR = 'Не удалось сохранить. Попробуй ещё раз.';
 
 const $ = (id) => document.getElementById(id);
 
 let initData = '';
 let options = null;
 let requestSeq = 0;
+let tab = 'feed';
+let premium = false;
+let toastTimer = 0;
 const filters = { spheres: new Set(), remote: null, minSalary: null };
 
 class ApiError extends Error {
@@ -55,9 +63,9 @@ function errorText(error) {
   return 'Нет связи с сервером. Проверь интернет и попробуй ещё раз.';
 }
 
-async function call(path, body) {
+async function call(path, body, method) {
   const options = {
-    method: body ? 'POST' : 'GET',
+    method: method || (body ? 'POST' : 'GET'),
     headers: { Authorization: 'tma ' + initData },
     cache: 'no-store',
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
@@ -117,6 +125,32 @@ function isHttps(url) {
   }
 }
 
+function setFavoriteUi(button, on) {
+  button.classList.toggle('is-on', on);
+  button.setAttribute('aria-pressed', String(on));
+  button.setAttribute('aria-label', on ? 'Убрать из избранного' : 'В избранное');
+}
+
+async function toggleFavorite(item, card, button) {
+  const next = !item.is_favorite;
+  item.is_favorite = next;
+  setFavoriteUi(button, next);
+  const path = '/api/favorites/' + encodeURIComponent(item.key);
+  try {
+    await call(path, null, next ? 'POST' : 'DELETE');
+  } catch (error) {
+    item.is_favorite = !next;
+    setFavoriteUi(button, !next);
+    $('count').textContent = FAVORITE_ERROR;
+    return;
+  }
+  haptic();
+  if (!next && tab === 'favorites') {
+    card.remove();
+    syncListState();
+  }
+}
+
 function buildCard(template, item) {
   const card = template.content.firstElementChild.cloneNode(true);
   const field = (name) => card.querySelector(`[data-field="${name}"]`);
@@ -134,7 +168,7 @@ function buildCard(template, item) {
   }
 
   field('meta').textContent = [item.city, formatDate(item.published_at)].filter(Boolean).join(' · ');
-  field('description').textContent = plainText(item.description) || 'Описание не указано в объявлении.';
+  field('description').textContent = plainText(item.description) || EMPTY_DESCRIPTION;
 
   const link = field('link');
   if (isHttps(item.url)) {
@@ -162,16 +196,35 @@ function buildCard(template, item) {
     if (open) haptic();
   });
 
+  const favorite = card.querySelector('[data-favorite]');
+  setFavoriteUi(favorite, Boolean(item.is_favorite));
+  favorite.addEventListener('click', () => toggleFavorite(item, card, favorite));
+
+  card.querySelectorAll('[data-lock]').forEach((icon) => {
+    icon.hidden = premium;
+  });
+  card.querySelector('[data-letter]').addEventListener('click', () => onLetterClick(item));
+
   return card;
 }
 
-function renderFeed(items) {
+function syncListState() {
+  const count = $('feed-list').children.length;
+  $('feed-empty').hidden = count > 0;
+  $('count').textContent = count
+    ? `${count} ${plural(count, 'вакансия', 'вакансии', 'вакансий')}`
+    : '';
+}
+
+function renderList(items, favoritesTab) {
   const template = $('card-template');
   $('feed-list').replaceChildren(...items.map((item) => buildCard(template, item)));
-  $('feed-empty').hidden = items.length > 0;
-  $('count').textContent = items.length
-    ? `${items.length} ${plural(items.length, 'вакансия', 'вакансии', 'вакансий')}`
-    : '';
+  $('feed-empty-title').textContent = favoritesTab ? 'В избранном пока пусто' : 'Ничего не нашлось';
+  $('feed-empty-text').textContent = favoritesTab
+    ? 'Нажми сердечко на вакансии в ленте, и она появится здесь.'
+    : 'Сними часть фильтров или поменяй настройки в боте.';
+  $('reset-filters').hidden = favoritesTab;
+  syncListState();
   showState('feed');
 }
 
@@ -198,7 +251,7 @@ function makeChip(key, label, onClick, extraClass) {
     haptic();
     onClick();
     syncFilterBar();
-    loadFeed();
+    loadList();
   });
   return chip;
 }
@@ -234,7 +287,6 @@ function buildFilterBar() {
   items.push(makeChip('reset', 'Сбросить', resetFilters, 'chip-reset'));
 
   $('filters').replaceChildren(...items);
-  $('filters').hidden = false;
   syncFilterBar();
 }
 
@@ -254,25 +306,291 @@ function syncFilterBar() {
   });
 }
 
+function syncTabs() {
+  document.querySelectorAll('[data-tab]').forEach((button) => {
+    const on = button.dataset.tab === tab;
+    button.classList.toggle('is-active', on);
+    button.setAttribute('aria-selected', String(on));
+  });
+  $('tabs').hidden = !options;
+  $('filters').hidden = !options || tab !== 'feed';
+}
+
+function renderPremium(isPremium) {
+  premium = Boolean(isPremium);
+  $('premium-title').textContent = premium ? 'Premium активен' : 'Premium';
+  $('premium-text').textContent = premium
+    ? 'Ты видишь новые вакансии первым, как и положено.'
+    : 'Новые вакансии видишь первым: на 2 часа раньше остальных.';
+  $('premium-buy').hidden = premium;
+  $('premium-active').hidden = !premium;
+  $('premium-buy').textContent = PREMIUM_PRICE;
+  $('premium-banner').hidden = premium;
+  document.querySelectorAll('[data-lock]').forEach((icon) => {
+    icon.hidden = premium;
+  });
+}
+
+function showProfile() {
+  renderPremium(premium);
+  showState('profile');
+  loadReferrals();
+  syncThemeSwitch();
+}
+
+function syncThemeSwitch() {
+  const mode = readThemeMode() || 'system';
+  document.querySelectorAll('.theme-option').forEach((button) => {
+    const on = button.dataset.theme === mode;
+    button.classList.toggle('is-active', on);
+    button.setAttribute('aria-checked', String(on));
+  });
+}
+
+function onSystemThemeChange() {
+  if ((readThemeMode() || 'system') !== 'system') return;
+  applyScheme();
+  if (salaryChart) renderSalaryChart();
+}
+
+function setTheme(mode) {
+  try {
+    localStorage.setItem(THEME_KEY, mode);
+  } catch (error) {
+    showToast('Тему не удалось сохранить: хранилище недоступно.');
+  }
+  haptic();
+  applyScheme();
+  syncThemeSwitch();
+  if (salaryChart) renderSalaryChart();
+}
+
+let referralLink = null;
+
+function renderReferrals(data) {
+  referralLink = data.link || null;
+  const days = data.reward_days;
+  $('referral-text').textContent = `За каждого друга, который пройдёт настройку, — +${days} дней Premium.`;
+  $('referral-stats').textContent = `Вы пригласили: ${data.invited} друзей. Premium активен до: ${data.premium_until || 'не активен'}`;
+  $('referral-stats').hidden = false;
+  $('referral-share').hidden = !referralLink;
+  $('referral-error').hidden = true;
+}
+
+async function loadReferrals() {
+  try {
+    renderReferrals(await call('/api/referrals'));
+  } catch (error) {
+    $('referral-error').textContent = errorText(error);
+    $('referral-error').hidden = false;
+  }
+}
+
+function shareReferral() {
+  if (!referralLink) return;
+  haptic();
+  const text = 'Ищу работу без опыта в Омске — здесь собирают вакансии. Заходи:';
+  const share = `https://t.me/share/url?url=${encodeURIComponent(referralLink)}&text=${encodeURIComponent(text)}`;
+  const app = webApp();
+  if (app && typeof app.openTelegramLink === 'function') app.openTelegramLink(share);
+  else window.open(share, '_blank', 'noopener');
+}
+
+function showToast(text) {
+  const toast = $('toast');
+  toast.textContent = text;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.hidden = true;
+  }, TOAST_MS);
+}
+
+function openPremiumModal() {
+  haptic();
+  $('premium-modal').hidden = false;
+  $('modal-go-profile').focus();
+}
+
+function closePremiumModal() {
+  $('premium-modal').hidden = true;
+}
+
+let salaryChart = null;
+let salaryData = null;
+
+function chartPalette() {
+  const dark = document.documentElement.classList.contains('dark');
+  return {
+    fill: dark ? 'rgba(56, 189, 248, 0.55)' : 'rgba(36, 129, 204, 0.75)',
+    border: dark ? '#38bdf8' : '#2481cc',
+    text: dark ? '#d4d4d8' : '#334155',
+    grid: dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.08)'
+  };
+}
+
+function renderSalaryChart() {
+  if (!salaryData || !window.Chart) return;
+  const rows = salaryData.items;
+  $('analytics-empty').hidden = rows.length > 0;
+  $('analytics-chart-wrap').hidden = rows.length === 0;
+  if (!rows.length) return;
+
+  const palette = chartPalette();
+  const config = {
+    type: 'bar',
+    data: {
+      labels: rows.map((row) => row.label),
+      datasets: [{
+        label: 'Средняя зарплата, ₽',
+        data: rows.map((row) => row.average),
+        backgroundColor: palette.fill,
+        borderColor: palette.border,
+        borderWidth: 1.5,
+        borderRadius: 8,
+        maxBarThickness: 40
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 400 },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => ' ' + Number(ctx.parsed.y).toLocaleString('ru-RU') + ' ₽ · ' + rows[ctx.dataIndex].count + ' вак.'
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { color: palette.text, maxRotation: 45, minRotation: 0, autoSkip: false, font: { size: 11 } }, grid: { display: false } },
+        y: { beginAtZero: true, ticks: { color: palette.text, callback: (v) => (v / 1000) + ' тыс' }, grid: { color: palette.grid } }
+      }
+    }
+  };
+  if (salaryChart) salaryChart.destroy();
+  salaryChart = new window.Chart($('salary-chart'), config);
+}
+
+async function showAnalytics() {
+  showState('analytics');
+  $('analytics-error').hidden = true;
+  try {
+    salaryData = await call('/api/analytics/salaries');
+    renderSalaryChart();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      premium = false;
+      tab = 'feed';
+      syncTabs();
+      loadList();
+      openPremiumModal();
+      return;
+    }
+    $('analytics-error').textContent = errorText(error);
+    $('analytics-error').hidden = false;
+  }
+}
+
+function onLetterClick(item) {
+  if (!premium) {
+    openPremiumModal();
+    return;
+  }
+  openLetterModal(item);
+}
+
+async function openLetterModal(item) {
+  haptic();
+  $('letter-title').textContent = item.title;
+  $('letter-text').hidden = true;
+  $('letter-error').hidden = true;
+  $('letter-copy').hidden = true;
+  $('letter-open').hidden = true;
+  $('letter-loading').hidden = false;
+  $('letter-modal').hidden = false;
+  $('letter-close').focus();
+  try {
+    const data = await call('/api/generate_cover_letter', { vacancy_id: item.key });
+    $('letter-text').textContent = data.letter;
+    $('letter-text').hidden = false;
+    $('letter-copy').hidden = false;
+    if (isHttps(item.url)) {
+      $('letter-open').href = item.url;
+      $('letter-open').hidden = false;
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      closeLetterModal();
+      openPremiumModal();
+      return;
+    }
+    $('letter-error').textContent = errorText(error);
+    $('letter-error').hidden = false;
+  } finally {
+    $('letter-loading').hidden = true;
+  }
+}
+
+function closeLetterModal() {
+  $('letter-modal').hidden = true;
+}
+
+async function copyLetter() {
+  const text = $('letter-text').textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Письмо скопировано');
+  } catch (error) {
+    showToast('Не удалось скопировать. Выдели текст вручную.');
+  }
+}
+
+function switchTab(name) {
+  if (name === 'analytics' && !premium) {
+    openPremiumModal();
+    return;
+  }
+  if (name === tab) return;
+  haptic();
+  tab = name;
+  syncTabs();
+  if (name === 'profile') {
+    showProfile();
+    return;
+  }
+  if (name === 'analytics') {
+    showAnalytics();
+    return;
+  }
+  loadList();
+}
+
 function resetFilters() {
   filters.spheres.clear();
   filters.remote = null;
   filters.minSalary = null;
   syncFilterBar();
-  loadFeed();
+  loadList();
 }
 
-async function loadFeed() {
+async function loadList() {
+  const favoritesTab = tab === 'favorites';
   const seq = ++requestSeq;
   $('feed-list').setAttribute('aria-busy', 'true');
   try {
-    const feed = await call(feedPath());
+    const data = await call(favoritesTab ? '/api/favorites' : feedPath());
     if (seq !== requestSeq) return;
-    if (!options) {
-      options = feed.options || {};
+    if (!favoritesTab && !options) {
+      options = data.options || {};
       buildFilterBar();
+      syncTabs();
     }
-    renderFeed(feed.items);
+    if (!favoritesTab) {
+      renderPremium(data.premium);
+    }
+    renderList(data.items, favoritesTab);
   } catch (error) {
     if (seq !== requestSeq) return;
     showError(errorText(error));
@@ -295,11 +613,12 @@ async function start() {
       showState('welcome');
       return;
     }
+    renderPremium(auth.profile.is_premium);
   } catch (error) {
     showError(errorText(error));
     return;
   }
-  await loadFeed();
+  await loadList();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -307,11 +626,43 @@ document.addEventListener('DOMContentLoaded', () => {
   if (app) {
     app.ready();
     app.expand();
-    if (typeof app.onEvent === 'function') app.onEvent('themeChanged', applyScheme);
+    if (typeof app.onEvent === 'function') app.onEvent('themeChanged', onSystemThemeChange);
   }
   $('refresh').addEventListener('click', start);
   $('retry').addEventListener('click', start);
   $('close-welcome').addEventListener('click', closeApp);
   $('reset-filters').addEventListener('click', resetFilters);
+  document.querySelectorAll('[data-tab]').forEach((button) => {
+    button.addEventListener('click', () => switchTab(button.dataset.tab));
+  });
+  document.querySelectorAll('[data-goto-profile]').forEach((button) => {
+    button.addEventListener('click', () => switchTab('profile'));
+  });
+  $('premium-buy').addEventListener('click', () => showToast(PAYMENT_SOON));
+  $('referral-share').addEventListener('click', shareReferral);
+  document.querySelectorAll('.theme-option').forEach((button) => {
+    button.addEventListener('click', () => setTheme(button.dataset.theme));
+  });
+  $('modal-close').addEventListener('click', closePremiumModal);
+  $('letter-close').addEventListener('click', closeLetterModal);
+  $('letter-copy').addEventListener('click', copyLetter);
+  $('letter-modal').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeLetterModal();
+  });
+  $('modal-go-profile').addEventListener('click', () => {
+    closePremiumModal();
+    switchTab('profile');
+  });
+  $('premium-modal').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closePremiumModal();
+  });
+  if (typeof window.matchMedia === 'function') {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', onSystemThemeChange);
+  }
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (!$('premium-modal').hidden) closePremiumModal();
+    if (!$('letter-modal').hidden) closeLetterModal();
+  });
   start();
 });

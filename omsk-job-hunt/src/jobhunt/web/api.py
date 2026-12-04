@@ -1,29 +1,39 @@
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
 
 from aiogram.utils.web_app import check_webapp_signature, parse_webapp_init_data
 from aiohttp import web
 
 from ..bot.keyboards import SALARY_CHOICES
+from ..bot.referrals import REFERRAL_DAYS, invite_link
 from ..config import Settings
 from ..db import DB, UserSettings
 from ..filters import SPHERES, matches_user
 from ..ranker import rank
+from . import cover_letter
 
 log = logging.getLogger(__name__)
 
 API_PREFIX = "/api"
 AUTH_PATH = f"{API_PREFIX}/auth"
 VACANCIES_PATH = f"{API_PREFIX}/vacancies"
+FAVORITES_PATH = f"{API_PREFIX}/favorites"
+REFERRALS_PATH = f"{API_PREFIX}/referrals"
+FAVORITE_PATH = f"{API_PREFIX}/favorites/{{vacancy_id}}"
+COVER_LETTER_PATH = f"{API_PREFIX}/generate_cover_letter"
+SALARY_ANALYTICS_PATH = f"{API_PREFIX}/analytics/salaries"
 AUTH_HEADER_PREFIX = "tma "
 # initData старше суток не принимаем: подпись вечная, а сессия шторки — нет.
 MAX_AUTH_AGE_SECONDS = 24 * 60 * 60
 VACANCIES_LIMIT = 50
+PREMIUM_EARLY_HOURS = 2
 DESCRIPTION_LIMIT = 600
 MAX_MIN_SALARY = 1_000_000
 DEFAULT_CITY = "Омск"
@@ -31,10 +41,12 @@ DEFAULT_CITY = "Омск"
 TOKEN_KEY = web.AppKey("bot_token", str)
 SETTINGS_KEY = web.AppKey("settings", Settings)
 DB_PATH_KEY = web.AppKey("db_path", str)
+BOT_USERNAME_KEY = web.AppKey("bot_username", str)
+PREMIUM_USER_KEY = web.RequestKey("user_id", int)
 
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "600",
 }
@@ -76,10 +88,11 @@ def bearer_init_data(request: web.Request) -> str | None:
 
 def profile_json(prefs: UserSettings | None, user_id: int) -> dict:
     if prefs is None:
-        return {"user_id": user_id, "registered": False}
+        return {"user_id": user_id, "registered": False, "is_premium": False}
     return {
         "user_id": user_id,
         "registered": True,
+        "is_premium": prefs.is_premium,
         "city": prefs.city,
         "remote": prefs.remote,
         "job_types": list(prefs.job_types),
@@ -89,12 +102,13 @@ def profile_json(prefs: UserSettings | None, user_id: int) -> dict:
     }
 
 
-def vacancy_json(vacancy) -> dict:
+def vacancy_json(vacancy, favorite: bool = False) -> dict:
     description = (vacancy.description or "").strip()
     if len(description) > DESCRIPTION_LIMIT:
         description = description[: DESCRIPTION_LIMIT - 1].rstrip() + "…"
     return {
         "key": vacancy.key,
+        "is_favorite": favorite,
         "title": vacancy.title,
         "company": vacancy.company,
         "salary": {"from": vacancy.salary_from, "to": vacancy.salary_to, "currency": vacancy.currency},
@@ -181,14 +195,19 @@ def filter_options() -> dict:
     }
 
 
+def early_cutoff(now: datetime) -> str:
+    return (now - timedelta(hours=PREMIUM_EARLY_HOURS)).isoformat(timespec="seconds")
+
+
 def select_vacancies(
     vacancies: Iterable,
     prefs: UserSettings | None,
     home,
     filters: FeedFilters | None = None,
     user_id: int = 0,
+    hidden_keys: frozenset[str] | set[str] = frozenset(),
 ) -> list:
-    pool = [vacancy for vacancy in vacancies if not vacancy.red_flags]
+    pool = [vacancy for vacancy in vacancies if not vacancy.red_flags and vacancy.key not in hidden_keys]
     effective = apply_filters(prefs, user_id, filters) if filters else prefs
     if effective is not None:
         pool = [vacancy for vacancy in pool if matches_user(vacancy, effective)]
@@ -215,8 +234,7 @@ async def auth(request: web.Request) -> web.Response:
 
 
 async def vacancies(request: web.Request) -> web.Response:
-    init_data = bearer_init_data(request)
-    user_id = verify_init_data(request.app[TOKEN_KEY], init_data) if init_data else None
+    user_id = authorized_user(request)
     if user_id is None:
         return _error(401, "нужен Authorization: tma <initData>")
     try:
@@ -227,12 +245,19 @@ async def vacancies(request: web.Request) -> web.Response:
     db = DB(request.app[DB_PATH_KEY])
     try:
         prefs = db.get_user_settings(user_id)
-        chosen = select_vacancies(db.all(), prefs, settings.home, filters, user_id)
+        premium = bool(prefs and prefs.is_premium)
+        hidden = frozenset() if premium else frozenset(
+            db.recent_keys(early_cutoff(datetime.now(timezone.utc)))
+        )
+        chosen = select_vacancies(db.all(), prefs, settings.home, filters, user_id, hidden)
+        saved = db.favorite_keys(user_id)
     finally:
         db.close()
     return _json(
         {
             "user_id": user_id,
+            "premium": premium,
+            "early_hours": PREMIUM_EARLY_HOURS,
             "count": len(chosen),
             "filters": {
                 "spheres": list(filters.spheres or ()),
@@ -240,19 +265,185 @@ async def vacancies(request: web.Request) -> web.Response:
                 "min_salary": filters.min_salary,
             },
             "options": filter_options(),
-            "items": [vacancy_json(vacancy) for vacancy in chosen],
+            "items": [vacancy_json(vacancy, vacancy.key in saved) for vacancy in chosen],
         }
     )
+
+
+def authorized_user(request: web.Request) -> int | None:
+    init_data = bearer_init_data(request)
+    return verify_init_data(request.app[TOKEN_KEY], init_data) if init_data else None
+
+
+async def referrals(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        invited = db.referral_count(user_id)
+        until = db.active_premium_until(user_id)
+    finally:
+        db.close()
+    username = request.app[BOT_USERNAME_KEY]
+    return _json(
+        {
+            "invited": invited,
+            "premium_until": until.date().isoformat() if until else None,
+            "link": invite_link(username, user_id) if username else None,
+            "reward_days": REFERRAL_DAYS,
+        }
+    )
+
+
+async def favorites(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        items = db.favorites(user_id)
+    finally:
+        db.close()
+    return _json(
+        {
+            "user_id": user_id,
+            "count": len(items),
+            "items": [vacancy_json(vacancy, favorite=True) for vacancy in items],
+        }
+    )
+
+
+def premium_only(handler):
+    """Пускает дальше только Premium-пользователей; остальным — 403 premium_required."""
+
+    @functools.wraps(handler)
+    async def guarded(request: web.Request) -> web.Response:
+        user_id = authorized_user(request)
+        if user_id is None:
+            return _error(401, "нужен Authorization: tma <initData>")
+        db = DB(request.app[DB_PATH_KEY])
+        try:
+            prefs = db.get_user_settings(user_id)
+        finally:
+            db.close()
+        if not (prefs and prefs.is_premium):
+            return _json({"error": "premium_required", "message": "Доступно только в Premium"}, status=403)
+        request[PREMIUM_USER_KEY] = user_id
+        return await handler(request)
+
+    return guarded
+
+
+async def generate_cover_letter(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "тело должно быть JSON")
+    vacancy_id = body.get("vacancy_id") if isinstance(body, dict) else None
+    if not isinstance(vacancy_id, str) or not vacancy_id:
+        return _error(400, "нужен vacancy_id")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        vacancy = db.get_vacancy(vacancy_id)
+    finally:
+        db.close()
+    if vacancy is None:
+        return _error(404, "вакансия не найдена")
+    letter = await cover_letter.generate(
+        cover_letter.LetterSource(
+            title=vacancy.title, company=vacancy.company, description=vacancy.description
+        )
+    )
+    return _json({"ok": True, "vacancy_id": vacancy_id, "letter": letter})
+
+
+def sphere_of(vacancy) -> str | None:
+    title = (vacancy.title or "").lower()
+    for key, (_, pattern) in SPHERES.items():
+        if pattern.search(title):
+            return key
+    return None
+
+
+def salary_stats(vacancies: Iterable) -> list[dict]:
+    """Средняя salary_from по сферам. Вакансии без зарплаты и без сферы не учитываются."""
+    buckets: dict[str, list[int]] = {}
+    for vacancy in vacancies:
+        if vacancy.red_flags or not vacancy.salary_from or vacancy.salary_from <= 0:
+            continue
+        key = sphere_of(vacancy)
+        if key is None:
+            continue
+        buckets.setdefault(key, []).append(vacancy.salary_from)
+    rows = [
+        {
+            "sphere": key,
+            "label": SPHERES[key][0],
+            "average": round(sum(values) / len(values)),
+            "count": len(values),
+        }
+        for key, values in buckets.items()
+    ]
+    return sorted(rows, key=lambda row: row["average"], reverse=True)
+
+
+async def salary_analytics(request: web.Request) -> web.Response:
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        rows = salary_stats(db.all())
+    finally:
+        db.close()
+    return _json({"currency": "RUB", "items": rows})
+
+
+async def add_favorite(request: web.Request) -> web.Response:
+    return await _change_favorite(request, add=True)
+
+
+async def remove_favorite(request: web.Request) -> web.Response:
+    return await _change_favorite(request, add=False)
+
+
+async def _change_favorite(request: web.Request, add: bool) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    vacancy_id = request.match_info["vacancy_id"]
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        if add:
+            if not db.vacancy_exists(vacancy_id):
+                return _error(404, "вакансия не найдена")
+            db.add_favorite(user_id, vacancy_id)
+        else:
+            db.remove_favorite(user_id, vacancy_id)
+    finally:
+        db.close()
+    return _json({"ok": True, "vacancy_id": vacancy_id, "favorite": add})
 
 
 async def preflight(request: web.Request) -> web.Response:
     return web.Response(status=204, headers=CORS_HEADERS)
 
 
-def register(application: web.Application, bot_token: str, settings: Settings, db_path: str) -> None:
+def register(
+    application: web.Application,
+    bot_token: str,
+    settings: Settings,
+    db_path: str,
+    bot_username: str | None = None,
+) -> None:
     application[TOKEN_KEY] = bot_token
     application[SETTINGS_KEY] = settings
     application[DB_PATH_KEY] = db_path
+    application[BOT_USERNAME_KEY] = bot_username
     application.router.add_post(AUTH_PATH, auth)
     application.router.add_get(VACANCIES_PATH, vacancies)
+    application.router.add_get(FAVORITES_PATH, favorites)
+    application.router.add_get(REFERRALS_PATH, referrals)
+    application.router.add_post(COVER_LETTER_PATH, premium_only(generate_cover_letter))
+    application.router.add_get(SALARY_ANALYTICS_PATH, premium_only(salary_analytics))
+    application.router.add_post(FAVORITE_PATH, add_favorite)
+    application.router.add_delete(FAVORITE_PATH, remove_favorite)
     application.router.add_route("OPTIONS", f"{API_PREFIX}/{{tail:.*}}", preflight)

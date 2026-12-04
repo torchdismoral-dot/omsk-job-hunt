@@ -260,6 +260,15 @@ def build_bot(token: str, settings: Settings) -> Bot:
     )
 
 
+async def bot_username(bot: Bot) -> str | None:
+    """Нужен для ссылки приглашения; без неё бот работает, просто ссылку не отдаём."""
+    try:
+        return (await bot.get_me()).username
+    except Exception:
+        log.exception("не удалось узнать username бота")
+        return None
+
+
 async def publish_bot_menu(bot: Bot, settings: Settings) -> None:
     """Команды в меню Telegram и синяя кнопка WebApp слева от поля ввода.
 
@@ -337,7 +346,15 @@ async def main() -> None:
     bootstrap.add_done_callback(background.discard)
     # HTTP-сервер шторки стартует до polling: Amvera проверяет живость по порту,
     # а отказ поднять порт не должен оставлять бота без связи с Telegram.
-    runner = await start_webapp(settings, ApiDeps(bot_token=token, settings=settings, db_path=db_path))
+    runner = await start_webapp(
+        settings,
+        ApiDeps(
+            bot_token=token,
+            settings=settings,
+            db_path=db_path,
+            bot_username=await bot_username(bot),
+        ),
+    )
     await publish_bot_menu(bot, settings)
     try:
         await poll_forever(bot, dispatcher, polling_timeout=settings.polling_timeout)

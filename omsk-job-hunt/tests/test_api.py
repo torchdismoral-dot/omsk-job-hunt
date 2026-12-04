@@ -3,8 +3,10 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from jobhunt.config import Settings
@@ -13,6 +15,8 @@ from jobhunt.normalize import Vacancy
 from jobhunt.web.api import (
     MAX_AUTH_AGE_SECONDS,
     VACANCIES_LIMIT,
+    PREMIUM_USER_KEY,
+    premium_only,
     select_vacancies,
     verify_init_data,
 )
@@ -62,6 +66,8 @@ def make_db(tmp_path, vacancies=(), prefs=None):
     db = DB(path)
     for vacancy in vacancies:
         db.upsert(vacancy)
+    db.conn.execute("UPDATE vacancies SET first_seen_at = '2000-01-01T00:00:00+00:00'")
+    db.conn.commit()
     if prefs is not None:
         db.save_user_settings(prefs)
     db.close()
@@ -147,7 +153,7 @@ def test_auth_for_new_user_is_unregistered(tmp_path):
 
     status, body = run_api(db_path, scenario)
     assert status == 200
-    assert body["profile"] == {"user_id": USER_ID, "registered": False}
+    assert body["profile"] == {"user_id": USER_ID, "registered": False, "is_premium": False}
 
 
 def test_auth_rejects_invalid_signature(tmp_path):
@@ -500,3 +506,391 @@ def test_vacancies_bad_filter_still_requires_auth(tmp_path):
         return (await client.get("/api/vacancies?sphere=nope")).status
 
     assert run_api(db_path, scenario) == 401
+
+
+def auth_header(user_id: int = USER_ID) -> dict:
+    return {"Authorization": "tma " + init_data(user_id)}
+
+
+def test_favorite_add_list_remove_roundtrip(tmp_path):
+    db_path = make_db(tmp_path, [V(1), V(2)], prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        added = await client.post("/api/favorites/superjob:1", headers=auth_header())
+        again = await client.post("/api/favorites/superjob:1", headers=auth_header())
+        listed = await client.get("/api/favorites", headers=auth_header())
+        removed = await client.delete("/api/favorites/superjob:1", headers=auth_header())
+        after = await client.get("/api/favorites", headers=auth_header())
+        return (
+            added.status, await added.json(),
+            again.status,
+            listed.status, await listed.json(),
+            removed.status,
+            after.status, await after.json(),
+        )
+
+    a_status, a_body, again_status, l_status, l_body, r_status, af_status, af_body = run_api(
+        db_path, scenario
+    )
+    assert a_status == again_status == l_status == r_status == af_status == 200
+    assert a_body["favorite"] is True
+    assert [item["key"] for item in l_body["items"]] == ["superjob:1"]
+    assert l_body["items"][0]["is_favorite"] is True
+    assert af_body["items"] == []
+
+
+def test_favorite_is_per_user(tmp_path):
+    db_path = make_db(tmp_path, [V(1)])
+
+    async def scenario(client):
+        await client.post("/api/favorites/superjob:1", headers=auth_header(USER_ID))
+        other = await client.get("/api/favorites", headers=auth_header(7))
+        return await other.json()
+
+    assert run_api(db_path, scenario)["items"] == []
+
+
+def test_favorite_unknown_vacancy_is_404(tmp_path):
+    db_path = make_db(tmp_path, [V(1)])
+
+    async def scenario(client):
+        response = await client.post("/api/favorites/superjob:999", headers=auth_header())
+        return response.status
+
+    assert run_api(db_path, scenario) == 404
+
+
+def test_favorite_requires_signed_init_data(tmp_path):
+    db_path = make_db(tmp_path, [V(1)])
+
+    async def scenario(client):
+        post = await client.post("/api/favorites/superjob:1")
+        get = await client.get("/api/favorites")
+        delete = await client.delete("/api/favorites/superjob:1")
+        return post.status, get.status, delete.status
+
+    assert run_api(db_path, scenario) == (401, 401, 401)
+
+
+def test_feed_marks_saved_vacancies(tmp_path):
+    db_path = make_db(
+        tmp_path, [V(1), V(2)], prefs=UserSettings(user_id=USER_ID, city="Омск", min_salary=0)
+    )
+
+    async def scenario(client):
+        await client.post("/api/favorites/superjob:2", headers=auth_header())
+        response = await client.get("/api/vacancies", headers=auth_header())
+        return await response.json()
+
+    flags = {item["key"]: item["is_favorite"] for item in run_api(db_path, scenario)["items"]}
+    assert flags == {"superjob:1": False, "superjob:2": True}
+
+
+def run_with_premium_probe(db_path, scenario):
+    async def go():
+        app = create_app(api=ApiDeps(bot_token=TOKEN, settings=Settings(), db_path=db_path))
+
+        async def probe(request):
+            return web.json_response({"user_id": request[PREMIUM_USER_KEY]})
+
+        app.router.add_get("/api/_probe", premium_only(probe))
+        async with TestClient(TestServer(app)) as client:
+            return await scenario(client)
+
+    return asyncio.run(go())
+
+
+def test_premium_gate_blocks_free_user_with_403(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        response = await client.get("/api/_probe", headers=auth_header())
+        return response.status, await response.json()
+
+    status, body = run_with_premium_probe(db_path, scenario)
+    assert status == 403
+    assert body == {"error": "premium_required", "message": "Доступно только в Premium"}
+
+
+def test_premium_gate_passes_premium_user(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+
+    async def scenario(client):
+        response = await client.get("/api/_probe", headers=auth_header())
+        return response.status, await response.json()
+
+    assert run_with_premium_probe(db_path, scenario) == (200, {"user_id": USER_ID})
+
+
+def test_premium_gate_without_profile_is_403(tmp_path):
+    db_path = make_db(tmp_path)
+
+    async def scenario(client):
+        response = await client.get("/api/_probe", headers=auth_header())
+        return response.status
+
+    assert run_with_premium_probe(db_path, scenario) == 403
+
+
+def test_premium_gate_requires_signed_init_data(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        response = await client.get("/api/_probe")
+        return response.status
+
+    assert run_with_premium_probe(db_path, scenario) == 401
+
+
+def test_free_user_does_not_see_fresh_vacancies(tmp_path):
+    db_path = make_db(
+        tmp_path, [V(1), V(2)], prefs=UserSettings(user_id=USER_ID, city="Омск", min_salary=0)
+    )
+    fresh_key = "superjob:2"
+
+    async def scenario(client):
+        import sqlite3
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "UPDATE vacancies SET first_seen_at = ? WHERE key = ?",
+            (datetime.now(timezone.utc).isoformat(timespec="seconds"), fresh_key),
+        )
+        conn.commit()
+        conn.close()
+        response = await client.get("/api/vacancies", headers=auth_header())
+        return await response.json()
+
+    body = run_api(db_path, scenario)
+    assert body["premium"] is False
+    assert [item["key"] for item in body["items"]] == ["superjob:1"]
+
+
+def test_premium_user_sees_fresh_vacancies(tmp_path):
+    db_path = make_db(
+        tmp_path, [V(1), V(2)], prefs=UserSettings(user_id=USER_ID, city="Омск", min_salary=0)
+    )
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+
+    async def scenario(client):
+        import sqlite3
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "UPDATE vacancies SET first_seen_at = ? WHERE key = 'superjob:2'",
+            (datetime.now(timezone.utc).isoformat(timespec="seconds"),),
+        )
+        conn.commit()
+        conn.close()
+        response = await client.get("/api/vacancies", headers=auth_header())
+        return await response.json()
+
+    body = run_api(db_path, scenario)
+    assert body["premium"] is True
+    assert {item["key"] for item in body["items"]} == {"superjob:1", "superjob:2"}
+
+
+def test_saving_settings_keeps_premium_flag(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.save_user_settings(UserSettings(user_id=USER_ID, city="Омск", min_salary=55000))
+    prefs = db.get_user_settings(USER_ID)
+    db.close()
+    assert prefs.is_premium is True
+    assert prefs.min_salary == 55000
+
+
+def cover_request(body, headers=None):
+    async def scenario(client):
+        response = await client.post("/api/generate_cover_letter", json=body, headers=headers or {})
+        return response.status, await response.json()
+
+    return scenario
+
+
+def test_cover_letter_blocked_for_free_user(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    db_path = make_db(tmp_path, [V(1)], prefs=UserSettings(user_id=USER_ID))
+    status, body = run_api(db_path, cover_request({"vacancy_id": "superjob:1"}, auth_header()))
+    assert status == 403 and body["error"] == "premium_required"
+
+
+def test_cover_letter_template_without_keys(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("YANDEX_GPT_KEY", raising=False)
+    db_path = make_db(tmp_path, [V(1)], prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+    status, body = run_api(db_path, cover_request({"vacancy_id": "superjob:1"}, auth_header()))
+    assert status == 200 and body["ok"] is True
+    assert "Вакансия 1" in body["letter"] and "ООО Тест" in body["letter"]
+
+
+def test_cover_letter_unknown_vacancy_is_404(tmp_path, monkeypatch):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+    status, _ = run_api(db_path, cover_request({"vacancy_id": "superjob:999"}, auth_header()))
+    assert status == 404
+
+
+def test_cover_letter_bad_body_is_400(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+    status, _ = run_api(db_path, cover_request({}, auth_header()))
+    assert status == 400
+
+
+def test_cover_letter_calls_llm_when_key_set(monkeypatch):
+    from jobhunt.web import cover_letter
+
+    seen = {}
+
+    async def fake_openai(session, api_key, prompt):
+        seen["key"], seen["prompt"] = api_key, prompt
+        return "Письмо от LLM"
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(cover_letter, "_openai", fake_openai)
+    source = cover_letter.LetterSource(title="Кассир", company="Магнит", description="Работа с кассой")
+    letter = asyncio.run(cover_letter.generate(source))
+    assert letter == "Письмо от LLM"
+    assert seen["key"] == "sk-test"
+    assert "Кассир" in seen["prompt"] and "Магнит" in seen["prompt"] and "Работа с кассой" in seen["prompt"]
+
+
+def test_cover_letter_falls_back_to_template_on_llm_error(monkeypatch):
+    import aiohttp
+    from jobhunt.web import cover_letter
+
+    async def broken(session, api_key, prompt):
+        raise aiohttp.ClientError("boom")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(cover_letter, "_openai", broken)
+    source = cover_letter.LetterSource(title="Кассир", company=None, description=None)
+    letter = asyncio.run(cover_letter.generate(source))
+    assert "Кассир" in letter and "вашу компанию" in letter
+
+
+def test_salary_stats_averages_by_sphere_and_skips_unknowns():
+    from jobhunt.web.api import salary_stats
+
+    vacancies = [
+        V(1, title="Кассир", salary_from=30000),
+        V(2, title="Кассир смены", salary_from=40000),
+        V(3, title="Программист", salary_from=100000),
+        V(4, title="Кассир", salary_from=None),
+        V(5, title="Грузчик", salary_from=0),
+        V(6, title="Непонятная должность", salary_from=90000),
+        V(7, title="Курьер", salary_from=50000, red_flags=["взыскан"]),
+    ]
+    rows = salary_stats(vacancies)
+    assert rows == [
+        {"sphere": "it", "label": "💻 IT и интернет", "average": 100000, "count": 1},
+        {"sphere": "banking", "label": "💼 Банки и финансы", "average": 35000, "count": 2},
+    ]
+
+
+def test_salary_analytics_requires_premium(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        response = await client.get("/api/analytics/salaries", headers=auth_header())
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 403 and body["error"] == "premium_required"
+
+
+def test_salary_analytics_returns_averages_for_premium(tmp_path):
+    db_path = make_db(
+        tmp_path,
+        [V(1, title="Кассир", salary_from=30000), V(2, title="Кассир", salary_from=50000)],
+        prefs=UserSettings(user_id=USER_ID),
+    )
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+
+    async def scenario(client):
+        response = await client.get("/api/analytics/salaries", headers=auth_header())
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 200
+    assert body["currency"] == "RUB"
+    assert body["items"] == [
+        {"sphere": "banking", "label": "💼 Банки и финансы", "average": 40000, "count": 2}
+    ]
+
+
+def run_referrals(db_path, scenario, bot_username="omwork_bot"):
+    async def go():
+        app = create_app(
+            api=ApiDeps(
+                bot_token=TOKEN,
+                settings=Settings(),
+                db_path=db_path,
+                bot_username=bot_username,
+            )
+        )
+        async with TestClient(TestServer(app)) as client:
+            return await scenario(client)
+
+    return asyncio.run(go())
+
+
+def test_referrals_requires_signed_init_data(tmp_path):
+    db_path = make_db(tmp_path)
+
+    async def scenario(client):
+        response = await client.get("/api/referrals")
+        return response.status
+
+    assert run_referrals(db_path, scenario) == 401
+
+
+def test_referrals_returns_link_count_and_premium_date(tmp_path):
+    db_path = make_db(tmp_path)
+    db = DB(db_path)
+    db.register_contact(USER_ID)
+    db.register_contact(501, referred_by=USER_ID)
+    db.reward_referrer(501, 7)
+    db.close()
+
+    async def scenario(client):
+        response = await client.get(
+            "/api/referrals", headers={"Authorization": f"tma {init_data()}"}
+        )
+        return response.status, await response.json()
+
+    status, body = run_referrals(db_path, scenario)
+    assert status == 200
+    assert body["invited"] == 1
+    assert body["link"] == f"https://t.me/omwork_bot?start=ref_{USER_ID}"
+    assert body["reward_days"] == 7
+    assert body["premium_until"] is not None
+
+
+def test_referrals_without_bot_username_has_no_link(tmp_path):
+    db_path = make_db(tmp_path)
+
+    async def scenario(client):
+        response = await client.get(
+            "/api/referrals", headers={"Authorization": f"tma {init_data()}"}
+        )
+        return await response.json()
+
+    body = run_referrals(db_path, scenario, bot_username=None)
+    assert body["link"] is None
+    assert body["invited"] == 0
+    assert body["premium_until"] is None

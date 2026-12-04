@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .normalize import Vacancy
@@ -19,6 +19,7 @@ class UserSettings:
     job_types: tuple[str, ...] = ()
     min_salary: int = 40000
     digest_enabled: bool = True
+    is_premium: bool = False
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vacancies (
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS user_settings (
   job_types      TEXT NOT NULL DEFAULT '[]',
   min_salary     INTEGER NOT NULL DEFAULT 40000,
   digest_enabled INTEGER NOT NULL DEFAULT 1,
+  is_premium     INTEGER NOT NULL DEFAULT 0,
   updated_at     TEXT NOT NULL
 );
 
@@ -69,6 +71,22 @@ CREATE TABLE IF NOT EXISTS donations (
   amount                    INTEGER NOT NULL,
   telegram_payment_charge_id TEXT NOT NULL UNIQUE,
   created_at                TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS favorites (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL,
+  vacancy_id  TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  UNIQUE (user_id, vacancy_id)
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  user_id           INTEGER PRIMARY KEY,
+  referred_by       INTEGER,
+  referral_rewarded INTEGER NOT NULL DEFAULT 0,
+  premium_until     TEXT,
+  created_at        TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -150,6 +168,10 @@ class DB:
         if "digest_enabled" not in settings_columns:
             self.conn.execute(
                 "ALTER TABLE user_settings ADD COLUMN digest_enabled INTEGER NOT NULL DEFAULT 1"
+            )
+        if "is_premium" not in settings_columns:
+            self.conn.execute(
+                "ALTER TABLE user_settings ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 0"
             )
         if "job_types" not in settings_columns:
             self.conn.execute(
@@ -290,6 +312,7 @@ class DB:
             job_types=_words(row["job_types"]),
             min_salary=row["min_salary"],
             digest_enabled=bool(row["digest_enabled"]),
+            is_premium=bool(row["is_premium"]) or self.active_premium_until(user_id) is not None,
         )
 
     def save_user_settings(self, prefs: UserSettings) -> None:
@@ -319,6 +342,75 @@ class DB:
         )
         self.conn.commit()
 
+    def set_premium(self, user_id: int, value: bool) -> bool:
+        """False, если профиля нет: Premium привязан к настройкам, а не отдельной записи."""
+        cursor = self.conn.execute(
+            "UPDATE user_settings SET is_premium = ?, updated_at = ? WHERE user_id = ?",
+            (int(value), _now(), user_id),
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def register_contact(self, user_id: int, referred_by: int | None = None) -> bool:
+        """Первый контакт создаёт запись и фиксирует пригласившего; True — запись новая."""
+        cursor = self.conn.execute(
+            "INSERT OR IGNORE INTO users (user_id, referred_by, created_at) VALUES (?, ?, ?)",
+            (user_id, referred_by, _now()),
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def active_premium_until(self, user_id: int, now: datetime | None = None) -> datetime | None:
+        row = self.conn.execute(
+            "SELECT premium_until FROM users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        if row is None or row[0] is None:
+            return None
+        until = datetime.fromisoformat(row[0])
+        return until if until > (now or datetime.now(timezone.utc)) else None
+
+    def reward_referrer(
+        self, user_id: int, days: int, now: datetime | None = None
+    ) -> tuple[int, datetime] | None:
+        """Продлевает Premium пригласившему один раз за приглашённого.
+
+        Возвращает (id пригласившего, новый срок) или None, если награды нет.
+        """
+        row = self.conn.execute(
+            """SELECT referred_by FROM users
+               WHERE user_id = ? AND referred_by IS NOT NULL AND referred_by != user_id
+                 AND referral_rewarded = 0""",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        inviter = row[0]
+        now = now or datetime.now(timezone.utc)
+        base = self.active_premium_until(inviter, now) or now
+        until = base + timedelta(days=days)
+        self.conn.execute(
+            """INSERT INTO users (user_id, premium_until, created_at) VALUES (?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET premium_until = excluded.premium_until""",
+            (inviter, until.isoformat(timespec="seconds"), _now()),
+        )
+        self.conn.execute("UPDATE users SET referral_rewarded = 1 WHERE user_id = ?", (user_id,))
+        self.conn.commit()
+        return inviter, until
+
+    def referral_count(self, user_id: int) -> int:
+        """Сколько приглашённых прошли настройку и принесли награду."""
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM users WHERE referred_by = ? AND referral_rewarded = 1",
+            (user_id,),
+        ).fetchone()[0]
+
+    def recent_keys(self, since: str) -> set[str]:
+        """Ключи вакансий, которые бот впервые увидел не раньше since (ISO, UTC)."""
+        rows = self.conn.execute(
+            "SELECT key FROM vacancies WHERE first_seen_at >= ?", (since,)
+        ).fetchall()
+        return {row[0] for row in rows}
+
     def has_user_settings(self, user_id: int) -> bool:
         row = self.conn.execute(
             "SELECT 1 FROM user_settings WHERE user_id = ?", (user_id,)
@@ -340,6 +432,46 @@ class DB:
             if prefs is not None:
                 recipients.append(prefs)
         return recipients
+
+    def add_favorite(self, user_id: int, vacancy_id: str) -> None:
+        self.conn.execute(
+            """INSERT OR IGNORE INTO favorites (user_id, vacancy_id, created_at)
+               VALUES (?, ?, ?)""",
+            (user_id, vacancy_id, _now()),
+        )
+        self.conn.commit()
+
+    def remove_favorite(self, user_id: int, vacancy_id: str) -> None:
+        self.conn.execute(
+            "DELETE FROM favorites WHERE user_id = ? AND vacancy_id = ?",
+            (user_id, vacancy_id),
+        )
+        self.conn.commit()
+
+    def favorite_keys(self, user_id: int) -> set[str]:
+        rows = self.conn.execute(
+            "SELECT vacancy_id FROM favorites WHERE user_id = ?", (user_id,)
+        ).fetchall()
+        return {row[0] for row in rows}
+
+    def favorites(self, user_id: int) -> list[Vacancy]:
+        rows = self.conn.execute(
+            """SELECT v.* FROM favorites f
+               JOIN vacancies v ON v.key = f.vacancy_id
+               WHERE f.user_id = ?
+               ORDER BY f.created_at DESC, f.id DESC""",
+            (user_id,),
+        ).fetchall()
+        return [self._to_vacancy(row) for row in rows]
+
+    def get_vacancy(self, key: str) -> Vacancy | None:
+        row = self.conn.execute("SELECT * FROM vacancies WHERE key = ?", (key,)).fetchone()
+        return self._to_vacancy(row) if row else None
+
+    def vacancy_exists(self, key: str) -> bool:
+        return self.conn.execute(
+            "SELECT 1 FROM vacancies WHERE key = ?", (key,)
+        ).fetchone() is not None
 
     def add_donation(self, user_id: int, amount: int, charge_id: str) -> bool:
         """False, если платёж с таким charge_id уже записан (повтор от Telegram)."""
