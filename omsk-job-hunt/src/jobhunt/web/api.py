@@ -12,7 +12,16 @@ from aiogram.utils.web_app import check_webapp_signature, parse_webapp_init_data
 from aiohttp import web
 
 from ..bot.keyboards import SALARY_CHOICES
-from ..bot.referrals import REFERRAL_DAYS, invite_link
+from ..bot.prefs import (
+    STOP_GROUPS,
+    format_salary,
+    group_selected,
+    location_label,
+    spheres_label,
+    stop_words_label,
+)
+from ..bot.referrals import REFERRAL_DAYS, invite_link, notify_inviter
+from ..bot.webapp import apply_webapp_payload
 from ..config import Settings
 from ..db import DB, UserSettings, has_premium
 from ..filters import SPHERES, matches_user
@@ -30,6 +39,7 @@ REFERRALS_PATH = f"{API_PREFIX}/referrals"
 FAVORITE_PATH = f"{API_PREFIX}/favorites/{{vacancy_id}}"
 COVER_LETTER_PATH = f"{API_PREFIX}/generate_cover_letter"
 SALARY_ANALYTICS_PATH = f"{API_PREFIX}/analytics/salaries"
+SETTINGS_PATH = f"{API_PREFIX}/settings"
 AUTH_HEADER_PREFIX = "tma "
 # initData старше суток не принимаем: подпись вечная, а сессия шторки — нет.
 MAX_AUTH_AGE_SECONDS = 24 * 60 * 60
@@ -43,6 +53,8 @@ TOKEN_KEY = web.AppKey("bot_token", str)
 SETTINGS_KEY = web.AppKey("settings", Settings)
 DB_PATH_KEY = web.AppKey("db_path", str)
 BOT_USERNAME_KEY = web.AppKey("bot_username", str)
+# Bot нужен, чтобы после сохранения из шторки написать в чат; в тестах его нет.
+BOT_KEY = web.AppKey("bot", object)
 PREMIUM_USER_KEY = web.RequestKey("user_id", int)
 
 CORS_HEADERS = {
@@ -99,6 +111,7 @@ def profile_json(prefs: UserSettings | None, user_id: int, admin_id: int | None 
         "remote": prefs.remote,
         "job_types": list(prefs.job_types),
         "stop_words": list(prefs.stop_words),
+        "stop_groups": [key for key in STOP_GROUPS if group_selected(prefs.stop_words, key)],
         "min_salary": prefs.min_salary,
         "digest_enabled": prefs.digest_enabled,
     }
@@ -197,6 +210,21 @@ def filter_options() -> dict:
     }
 
 
+def onboarding_options() -> dict:
+    return {
+        **filter_options(),
+        "stop_groups": [{"key": key, "label": label} for key, (label, _) in STOP_GROUPS.items()],
+    }
+
+
+def saved_text(prefs: UserSettings) -> str:
+    return (
+        "Настройки обновлены в приложении. Ищу: "
+        f"{location_label(prefs.city, prefs.remote)}, сферы: {spheres_label(prefs.job_types)}, "
+        f"ЗП от {format_salary(prefs.min_salary)}, исключаю: {stop_words_label(prefs.stop_words)}."
+    )
+
+
 def early_cutoff(now: datetime) -> str:
     return (now - timedelta(hours=PREMIUM_EARLY_HOURS)).isoformat(timespec="seconds")
 
@@ -233,7 +261,9 @@ async def auth(request: web.Request) -> web.Response:
     finally:
         db.close()
     admin_id = request.app[SETTINGS_KEY].admin_id
-    return _json({"ok": True, "profile": profile_json(prefs, user_id, admin_id)})
+    return _json(
+        {"ok": True, "profile": profile_json(prefs, user_id, admin_id), "options": onboarding_options()}
+    )
 
 
 async def vacancies(request: web.Request) -> web.Response:
@@ -271,6 +301,38 @@ async def vacancies(request: web.Request) -> web.Response:
             "items": [vacancy_json(vacancy, vacancy.key in saved) for vacancy in chosen],
         }
     )
+
+
+async def save_settings(request: web.Request) -> web.Response:
+    """Онбординг шторки: тот же payload, что sendData, но сразу в базу."""
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    raw = await request.text()
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        current = db.get_user_settings(user_id)
+        # Шага локации в шторке нет: новичку показываем и Омск, и удалёнку.
+        base = current or UserSettings(user_id=user_id, city=DEFAULT_CITY, remote=True)
+        prefs, errors = apply_webapp_payload(base, raw)
+        if errors:
+            return _error(400, "; ".join(errors))
+        db.save_user_settings(prefs)
+        reward = db.reward_referrer(user_id, REFERRAL_DAYS)
+        saved = db.get_user_settings(user_id)
+    finally:
+        db.close()
+    admin_id = request.app[SETTINGS_KEY].admin_id
+    bot = request.app.get(BOT_KEY)
+    if bot is not None:
+        try:
+            await bot.send_message(user_id, saved_text(prefs))
+        except Exception as error:  # чат недоступен — настройки всё равно сохранены
+            log.info("не отправил подтверждение настроек %s: %s", user_id, error)
+        if reward is not None:
+            log.warning("REFERRAL: reward +%s days to %s for user %s (webapp)", REFERRAL_DAYS, reward[0], user_id)
+            await notify_inviter(bot, *reward)
+    return _json({"ok": True, "profile": profile_json(saved, user_id, admin_id)})
 
 
 def authorized_user(request: web.Request) -> int | None:
@@ -455,12 +517,16 @@ def register(
     settings: Settings,
     db_path: str,
     bot_username: str | None = None,
+    bot=None,
 ) -> None:
     application[TOKEN_KEY] = bot_token
     application[SETTINGS_KEY] = settings
     application[DB_PATH_KEY] = db_path
     application[BOT_USERNAME_KEY] = bot_username
+    if bot is not None:
+        application[BOT_KEY] = bot
     application.router.add_post(AUTH_PATH, auth)
+    application.router.add_post(SETTINGS_PATH, save_settings)
     application.router.add_get(VACANCIES_PATH, vacancies)
     application.router.add_get(FAVORITES_PATH, favorites)
     application.router.add_get(REFERRALS_PATH, referrals)

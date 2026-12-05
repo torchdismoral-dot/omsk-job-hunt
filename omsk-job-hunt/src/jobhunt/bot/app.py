@@ -353,6 +353,7 @@ async def main() -> None:
             settings=settings,
             db_path=db_path,
             bot_username=await bot_username(bot),
+            bot=bot,
         ),
     )
     await publish_bot_menu(bot, settings)

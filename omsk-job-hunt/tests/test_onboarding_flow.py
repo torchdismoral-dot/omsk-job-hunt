@@ -127,7 +127,7 @@ def test_new_user_full_onboarding(tmp_path):
     assert "Настройки сохранены! Ищу: Омск и удалёнка" in "\n".join(texts)
     assert "сферы: 💻 IT и интернет, 🚚 Логистика" in "\n".join(texts)
     assert "ЗП от 55 000 ₽" in "\n".join(texts)
-    assert "Продажи/Холодные звонки" in "\n".join(texts)
+    assert "Продажи" in "\n".join(texts)
     assert final  # финальное сообщение не пустое
 
     db = DB(db_path)
@@ -272,7 +272,7 @@ def test_onboarding_survives_bot_restart(tmp_path):
     asyncio.run(second.feed_update(bot, callback_update(bot, 4, "ob:jt:done")))
     asyncio.run(second.feed_update(bot, callback_update(bot, 5, "ob:sw:sales")))
     texts = [text for _, text, _ in bot.sent]
-    assert any("Сейчас исключаю: Продажи/Холодные звонки" in text for text in texts)
+    assert any("Сейчас исключаю: Продажи" in text for text in texts)
 
 
 def test_stale_onboarding_button_gets_hint(tmp_path):

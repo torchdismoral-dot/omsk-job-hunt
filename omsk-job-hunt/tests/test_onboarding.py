@@ -33,7 +33,8 @@ def labels(keyboard):
 
 def test_stop_groups_cover_required_choices():
     assert STOP_GROUPS["construction"][0] == "Стройка/Рабочие"
-    assert STOP_GROUPS["sales"][0] == "Продажи/Холодные звонки"
+    assert STOP_GROUPS["sales"][0] == "Продажи"
+    assert STOP_GROUPS["cold"][0] == "Холодные звонки"
     assert STOP_GROUPS["callcenter"][0] == "Колл-центр"
 
 
@@ -86,7 +87,7 @@ def test_summary_all_location_with_groups_and_custom():
     assert "Ищу: Омск и удалёнка" in text
     assert "сферы: 💼 Банки и финансы, 💻 IT и интернет" in text
     assert "ЗП от 55 000 ₽" in text
-    assert "исключаю: Продажи/Холодные звонки, «курьер»" in text
+    assert "исключаю: Продажи, «курьер»" in text
 
 
 def test_stop_words_label_empty():

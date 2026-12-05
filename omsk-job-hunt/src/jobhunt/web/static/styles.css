@@ -179,3 +179,222 @@
   background: #27272a;
   box-shadow: none;
 }
+
+/* Онбординг шторки: шаги лежат стопкой, двигаются только transform и opacity. */
+.onboarding {
+  opacity: 0;
+  transform: scale(1.02);
+  transition: opacity 360ms ease, transform 360ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.onboarding.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.onboarding-glow {
+  position: absolute;
+  inset: -20% -30% auto;
+  height: 60%;
+  background: radial-gradient(closest-side, rgb(255 74 43 / 0.18), transparent);
+  pointer-events: none;
+}
+
+.ob-step {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 2rem 1.5rem calc(1.5rem + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  opacity: 0;
+  transform: translateX(100%);
+  transition: transform 480ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 360ms ease;
+  will-change: transform, opacity;
+}
+
+.ob-step.is-active {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.ob-step.is-past {
+  opacity: 0;
+  transform: translateX(-30%);
+}
+
+.ob-step .ob-rise {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 500ms ease, transform 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.ob-step.is-active .ob-rise {
+  opacity: 1;
+  transform: none;
+}
+
+.ob-step.is-active .ob-rise:nth-child(2) { transition-delay: 80ms; }
+.ob-step.is-active .ob-rise:nth-child(3) { transition-delay: 160ms; }
+.ob-step.is-active .ob-rise:nth-child(4) { transition-delay: 240ms; }
+.ob-step.is-active .ob-rise:nth-child(5) { transition-delay: 320ms; }
+
+.ob-dot {
+  height: 4px;
+  flex: 1;
+  border-radius: 9999px;
+  background: #e2e8f0;
+  transition: background-color 300ms ease;
+}
+
+.ob-dot.is-done {
+  background: linear-gradient(90deg, #ff4a2b, #ff9a1f);
+}
+
+.dark .ob-dot {
+  background: rgb(255 255 255 / 0.1);
+}
+
+.dark .ob-dot.is-done {
+  background: linear-gradient(90deg, #ff4a2b, #ff9a1f);
+}
+
+.ob-kicker {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ff4a2b;
+}
+
+.ob-title {
+  margin-top: 0.5rem;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.ob-sub {
+  margin-top: 0.5rem;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: #64748b;
+}
+
+.dark .ob-sub {
+  color: #a1a1aa;
+}
+
+.ob-cta {
+  width: 100%;
+  margin-top: auto;
+  border-radius: 1rem;
+  padding: 1rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(90deg, #ff4a2b, #ff9a1f);
+  box-shadow: 0 10px 25px rgb(255 74 43 / 0.3);
+  transition: transform 120ms ease, opacity 200ms ease;
+}
+
+.ob-cta:active {
+  transform: scale(0.98);
+}
+
+.ob-cta:disabled {
+  opacity: 0.6;
+}
+
+.ob-option {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  border-radius: 1.25rem;
+  padding: 1rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: #0f172a;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1.5px #e2e8f0;
+  transition: transform 160ms ease, box-shadow 200ms ease, background-color 200ms ease;
+}
+
+/* Каскад появления: keyframes, а не transition-delay — иначе задержка тормозила бы отклик на тап. */
+.ob-step.is-active .ob-option {
+  animation: ob-in 460ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: calc(120ms + var(--i, 0) * 55ms);
+}
+
+.ob-option:active {
+  transform: scale(0.97);
+}
+
+@keyframes ob-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+
+.ob-option.is-on {
+  background: #fff4f1;
+  box-shadow: inset 0 0 0 2px #ff4a2b, 0 6px 16px rgb(255 74 43 / 0.15);
+}
+
+.dark .ob-option {
+  color: #fafafa;
+  background: #18181b;
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.08);
+}
+
+.dark .ob-option.is-on {
+  background: rgb(255 74 43 / 0.12);
+  box-shadow: inset 0 0 0 2px #ff4a2b, 0 6px 16px rgb(255 74 43 / 0.2);
+}
+
+.ob-check {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  color: transparent;
+  box-shadow: inset 0 0 0 1.5px #cbd5e1;
+  transition: background-color 200ms ease, color 200ms ease, transform 200ms ease;
+}
+
+.ob-option.is-on .ob-check {
+  color: #ffffff;
+  background: #ff4a2b;
+  box-shadow: none;
+  transform: scale(1.08);
+}
+
+.dark .ob-check {
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.2);
+}
+
+.ob-pulse {
+  animation: ob-pulse 1.6s ease-out infinite;
+}
+
+@keyframes ob-pulse {
+  from { opacity: 0.8; transform: scale(0.85); }
+  to { opacity: 0; transform: scale(1.5); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding,
+  .ob-step,
+  .ob-step .ob-rise,
+  .ob-option {
+    transition-duration: 1ms;
+    transition-delay: 0ms !important;
+  }
+
+  .ob-pulse,
+  .ob-step.is-active .ob-option {
+    animation: none;
+  }
+}

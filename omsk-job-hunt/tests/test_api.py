@@ -894,3 +894,103 @@ def test_referrals_without_bot_username_has_no_link(tmp_path):
     assert body["link"] is None
     assert body["invited"] == 0
     assert body["premium_until"] is None
+
+
+class FakeBot:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, chat_id, text):
+        self.sent.append((chat_id, text))
+
+
+def run_settings(db_path, body, headers=None, bot=None):
+    async def go():
+        app = create_app(
+            api=ApiDeps(bot_token=TOKEN, settings=Settings(), db_path=db_path, bot=bot)
+        )
+        async with TestClient(TestServer(app)) as client:
+            auth = {"Authorization": f"tma {init_data()}"} if headers is None else headers
+            response = await client.post("/api/settings", json=body, headers=auth)
+            return response.status, await response.json()
+
+    return asyncio.run(go())
+
+
+def test_settings_requires_signed_init_data(tmp_path):
+    status, _ = run_settings(make_db(tmp_path), {"spheres": ["it"]}, headers={})
+    assert status == 401
+
+
+def test_settings_creates_profile_for_new_user(tmp_path):
+    db_path = make_db(tmp_path)
+    bot = FakeBot()
+    status, body = run_settings(
+        db_path,
+        {"spheres": ["it", "banking"], "min_salary": 50000, "stop_groups": ["construction", "debt"]},
+        bot=bot,
+    )
+    assert status == 200
+    profile = body["profile"]
+    assert profile["registered"] is True
+    assert profile["job_types"] == ["it", "banking"]
+    assert profile["min_salary"] == 50000
+    assert profile["stop_groups"] == ["construction", "debt"]
+    # Новичок из шторки видит и Омск, и удалёнку: шага локации там нет.
+    assert profile["city"] == "Омск" and profile["remote"] is True
+
+    db = DB(db_path)
+    saved = db.get_user_settings(USER_ID)
+    db.close()
+    assert "взыскан" in saved.stop_words
+    assert bot.sent and bot.sent[0][0] == USER_ID
+    assert "Настройки обновлены" in bot.sent[0][1]
+
+
+def test_settings_keeps_location_and_digest_of_existing_user(tmp_path):
+    db_path = make_db(
+        tmp_path,
+        prefs=UserSettings(user_id=USER_ID, city=None, remote=True, digest_enabled=False),
+    )
+    status, body = run_settings(db_path, {"spheres": [], "min_salary": 80000, "stop_groups": []})
+    assert status == 200
+    assert body["profile"]["city"] is None
+    assert body["profile"]["remote"] is True
+    assert body["profile"]["digest_enabled"] is False
+    assert body["profile"]["job_types"] == []
+
+
+def test_settings_rejects_bad_payload(tmp_path):
+    db_path = make_db(tmp_path)
+    status, body = run_settings(db_path, {"stop_groups": ["nope"]})
+    assert status == 400
+    assert "nope" in body["error"]
+    db = DB(db_path)
+    assert db.get_user_settings(USER_ID) is None
+    db.close()
+
+
+def test_settings_rewards_referrer_once(tmp_path):
+    db_path = make_db(tmp_path)
+    db = DB(db_path)
+    db.register_contact(USER_ID, referred_by=501)
+    db.close()
+    bot = FakeBot()
+    run_settings(db_path, {"spheres": ["it"]}, bot=bot)
+    run_settings(db_path, {"spheres": ["sales"]}, bot=bot)
+    db = DB(db_path)
+    assert db.referral_count(501) == 1
+    assert db.active_premium_until(501) is not None
+    db.close()
+    assert sum(1 for chat_id, _ in bot.sent if chat_id == 501) == 1
+
+
+def test_auth_returns_onboarding_options(tmp_path):
+    async def scenario(client):
+        response = await client.post("/api/auth", json={"initData": init_data()})
+        return await response.json()
+
+    body = run_api(make_db(tmp_path), scenario)
+    keys = {item["key"] for item in body["options"]["stop_groups"]}
+    assert {"construction", "sales", "debt"} <= keys
+    assert {item["key"] for item in body["options"]["spheres"]} >= {"it", "banking", "sales", "blue_collar"}
