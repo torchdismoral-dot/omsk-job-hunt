@@ -112,15 +112,19 @@ def test_digest_toggle_button_reflects_state():
     assert "digest:toggle" in callbacks
 
 
-def test_next_at_is_today_or_tomorrow():
-    from datetime import datetime
+def test_digest_grid_does_not_shift_on_restart():
+    from datetime import datetime, timedelta, timezone
 
-    from jobhunt.bot.app import next_at
+    from jobhunt.bot.app import BOT_TZ, next_digest_at
 
-    now = datetime(2026, 11, 26, 8, 0)
-    assert next_at(9, 5, now) == datetime(2026, 11, 26, 9, 5)
-    late = datetime(2026, 11, 26, 10, 0)
-    assert next_at(9, 5, late) == datetime(2026, 11, 27, 9, 5)
+    omsk = BOT_TZ
+    slot = next_digest_at(9, 5, 48, datetime(2026, 11, 26, 8, 0, tzinfo=omsk))
+    assert slot.hour == 9 and slot.minute == 5
+    assert slot.tzinfo is not None
+    assert next_digest_at(9, 5, 48, slot - timedelta(hours=1)) == slot
+    assert next_digest_at(9, 5, 48, slot + timedelta(hours=1)) == slot + timedelta(hours=48)
+    utc_now = datetime(2026, 11, 26, 2, 30, tzinfo=timezone.utc)
+    assert next_digest_at(9, 5, 48, utc_now) == slot
 
 
 def test_more_keyboard_callback():

@@ -6,6 +6,7 @@ import os
 import sys
 import time
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from aiogram import BaseMiddleware, Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -39,6 +40,7 @@ from .storage import SQLiteStorage
 
 RETRY_SECONDS = 15.0
 DIGEST_MINUTE = 5
+BOT_TZ = ZoneInfo("Asia/Omsk")
 log = logging.getLogger(__name__)
 
 # Одна коллекция за раз: автосбор на старте, планировщик и /refresh не должны
@@ -76,13 +78,18 @@ def setup_logging(path: str | None = None) -> None:
     )
 
 
-def next_at(hour: int, minute: int, now: datetime | None = None) -> datetime:
-    """Ближайшее наступление hour:minute (сегодня или завтра)."""
-    now = now or datetime.now().astimezone()
-    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if target <= now:
-        target += timedelta(days=1)
-    return target
+def next_digest_at(
+    hour: int, minute: int, period_hours: int, now: datetime | None = None
+) -> datetime:
+    """Ближайший слот дайджеста на сетке от фиксированной точки отсчёта.
+
+    Сетка не зависит от момента запуска: перезапуск не сдвигает слот вперёд.
+    """
+    now = now or datetime.now(BOT_TZ)
+    anchor = datetime(2024, 1, 1, hour, minute, tzinfo=BOT_TZ)
+    period = timedelta(hours=period_hours)
+    steps = -((anchor - now) // period)
+    return anchor + max(steps, 0) * period
 
 
 def describe_update(update: Update) -> str:
@@ -313,7 +320,7 @@ async def main() -> None:
         log.warning(warning)
     dispatcher.include_router(build_router(settings, db_path))
 
-    scheduler = AsyncIOScheduler()
+    scheduler = AsyncIOScheduler(timezone=BOT_TZ)
     scheduler.add_job(
         refresh_job,
         "cron",
@@ -328,7 +335,7 @@ async def main() -> None:
         digest_job,
         "interval",
         hours=settings.digest_hours,
-        start_date=next_at(settings.refresh_hour, DIGEST_MINUTE),
+        start_date=next_digest_at(settings.refresh_hour, DIGEST_MINUTE, settings.digest_hours),
         args=[bot, settings, db_path],
         coalesce=True,
         max_instances=1,

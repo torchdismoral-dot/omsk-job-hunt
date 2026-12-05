@@ -165,7 +165,7 @@ def test_refresh_reports_hh_counts(tmp_path, monkeypatch):
     finally:
         db.close()
     assert stats == {
-        "fetched": 1, "relevant": 1, "fresh": 1, "total": 1,
+        "fetched": 1, "relevant": 1, "fresh": 1, "deactivated": 0, "total": 1,
         "superjob_fetched": 0, "trudvsem_fetched": 0, "hh_fetched": 1,
     }
 
@@ -412,3 +412,40 @@ def test_refresh_survives_one_broken_row(tmp_path, monkeypatch):
     assert stats["fresh"] == 1
     assert stats["broken"] == 1
     assert "db" in stats["errors"]
+
+
+
+def test_evaluate_reports_rejected_keys():
+    from jobhunt.pipeline import evaluate
+
+    kept = fake_superjob(id=1)
+    dropped = fake_superjob(id=2, town={"id": 1, "title": "Москва"}, address="Москва")
+    vacancies, rejected = evaluate([kept, dropped], [], Settings())
+    assert [v.key for v in vacancies] == ["superjob:1"]
+    assert rejected == {"superjob:2"}
+
+
+def test_refresh_deactivates_vacancy_that_fails_filters_now(tmp_path, monkeypatch):
+    from jobhunt import pipeline
+    from jobhunt.db import DB
+
+    db = DB(tmp_path / "t.db")
+    db.upsert(fake_superjob_vacancy(id=2))
+    monkeypatch.setattr(
+        pipeline, "fetch_raw",
+        lambda settings: pipeline.RawBundle(
+            superjob=[fake_superjob(id=1), fake_superjob(id=2, town={"id": 1, "title": "Москва"}, address="Москва")]
+        ),
+    )
+    try:
+        stats = pipeline.refresh(Settings(), db)
+        assert stats["deactivated"] == 1
+        assert [v.key for v in db.all()] == ["superjob:1"]
+    finally:
+        db.close()
+
+
+def fake_superjob_vacancy(**kw):
+    from jobhunt.normalize import from_superjob
+
+    return from_superjob(fake_superjob(**kw))

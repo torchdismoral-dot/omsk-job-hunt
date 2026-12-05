@@ -118,7 +118,65 @@
 }
 
 .app-content {
+  min-width: 0;
+  padding-inline: max(1rem, env(safe-area-inset-left, 0px))
+    max(1rem, env(safe-area-inset-right, 0px));
   padding-bottom: calc(2.5rem + var(--tabs-clearance));
+}
+
+#state-profile {
+  overflow-wrap: anywhere;
+}
+
+#open-analytics {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+  color: #0c4a6e;
+}
+
+#open-analytics:hover {
+  border-color: #0284c7;
+}
+
+.analytics-mark {
+  display: grid;
+  flex: 0 0 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border-radius: 0.75rem;
+  background: #0c4a6e;
+  color: #f0f9ff;
+}
+
+.analytics-mark svg {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+
+.analytics-caption {
+  color: #075985;
+}
+
+.dark #open-analytics {
+  border-color: #075985;
+  background: #082f49;
+  color: #f0f9ff;
+}
+
+.dark .analytics-mark {
+  background: #bae6fd;
+  color: #0c4a6e;
+}
+
+.dark .analytics-caption {
+  color: #bae6fd;
+}
+
+@media (max-width: 350px) {
+  #theme-switch .theme-option {
+    min-width: 0;
+    font-size: 0.8125rem;
+  }
 }
 
 #tabs {

@@ -379,3 +379,70 @@ def test_persistence_warning_flags_ephemeral_paths():
 def test_persistence_warning_silent_outside_container():
     """На рабочей машине путь вне /data — норма, пугать деплоем не нужно."""
     assert persistence_warning("jobhunt.db", container=False) is None
+
+
+def test_update_overwrites_all_changed_fields(tmp_path):
+    db = DB(tmp_path / "t.db")
+    db.upsert(V(city="Омск", currency="RUB", is_remote=False, salary_from=50000))
+    db.upsert(V(city="Москва", currency="USD", is_remote=True, salary_from=90000,
+                experience="От 1 года", title="Оператор ПК"))
+    stored = db.get_vacancy("superjob:1")
+    assert stored.city == "Москва"
+    assert stored.currency == "USD"
+    assert stored.is_remote is True
+    assert stored.salary_from == 90000
+    assert stored.experience == "От 1 года"
+
+
+def test_deactivated_vacancy_leaves_feed_and_digest(tmp_path):
+    db = DB(tmp_path / "t.db")
+    db.upsert(V("superjob:1"))
+    db.upsert(V("superjob:2", title="Пекарь"))
+    db.add_favorite(10, "superjob:1")
+    assert db.deactivate({"superjob:1"}) == 1
+    assert [v.key for v in db.all()] == ["superjob:2"]
+    assert [v.key for v in db.unsent(10)] == ["superjob:2"]
+    assert db.favorites(10) == []
+    assert db.count() == 1
+
+
+def test_reappearing_vacancy_is_reactivated(tmp_path):
+    db = DB(tmp_path / "t.db")
+    db.upsert(V("superjob:1"))
+    db.deactivate({"superjob:1"})
+    assert db.upsert(V("superjob:1")) is False
+    assert [v.key for v in db.all()] == ["superjob:1"]
+
+
+def test_deactivate_skips_already_inactive(tmp_path):
+    db = DB(tmp_path / "t.db")
+    db.upsert(V("superjob:1"))
+    assert db.deactivate({"superjob:1"}) == 1
+    assert db.deactivate({"superjob:1", "superjob:404"}) == 0
+
+
+def test_old_vacancies_table_gets_active_column(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        """CREATE TABLE vacancies (key TEXT PRIMARY KEY, source TEXT NOT NULL,
+           source_id TEXT NOT NULL, title TEXT NOT NULL, company TEXT,
+           salary_from INTEGER, salary_to INTEGER, currency TEXT, city TEXT,
+           district TEXT, is_remote INTEGER NOT NULL DEFAULT 0, experience TEXT,
+           url TEXT NOT NULL, published_at TEXT, description TEXT, lat REAL,
+           lng REAL, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+           red_flags TEXT, raw TEXT)"""
+    )
+    conn.execute(
+        "INSERT INTO vacancies (key, source, source_id, title, url, first_seen_at, "
+        "last_seen_at) VALUES ('superjob:9', 'superjob', '9', 'Old', 'u', 'x', 'x')"
+    )
+    conn.commit()
+    conn.close()
+    db = DB(path)
+    try:
+        assert [v.key for v in db.all()] == ["superjob:9"]
+    finally:
+        db.close()

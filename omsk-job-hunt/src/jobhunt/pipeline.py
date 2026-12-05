@@ -37,10 +37,13 @@ class RawBundle:
         return errors
 
 
-def build(raw_superjob, raw_trudvsem, settings: Settings, raw_hh=()) -> list[Vacancy]:
-    """Нормализует и фильтрует сырые ответы трёх площадок."""
+def evaluate(
+    raw_superjob, raw_trudvsem, settings: Settings, raw_hh=()
+) -> tuple[list[Vacancy], set[str]]:
+    """Подходящие вакансии и ключи полученных, но отброшенных фильтрами."""
     seen: set[str] = set()
     result: list[Vacancy] = []
+    rejected: set[str] = set()
 
     def add(normalizer, raw: dict) -> None:
         try:
@@ -51,10 +54,10 @@ def build(raw_superjob, raw_trudvsem, settings: Settings, raw_hh=()) -> list[Vac
             return
         seen.add(vacancy.key)
         vacancy.red_flags = find_flags(vacancy, settings.filters.stop_words)
-        if vacancy.red_flags:
-            return
-        if is_relevant(vacancy, settings.filters, settings.home):
+        if not vacancy.red_flags and is_relevant(vacancy, settings.filters, settings.home):
             result.append(vacancy)
+        else:
+            rejected.add(vacancy.key)
 
     for obj in raw_superjob:
         add(from_superjob, obj)
@@ -62,7 +65,12 @@ def build(raw_superjob, raw_trudvsem, settings: Settings, raw_hh=()) -> list[Vac
         add(from_trudvsem, vac)
     for obj in raw_hh:
         add(from_hh, obj)
-    return result
+    return result, rejected
+
+
+def build(raw_superjob, raw_trudvsem, settings: Settings, raw_hh=()) -> list[Vacancy]:
+    """Нормализует и фильтрует сырые ответы трёх площадок."""
+    return evaluate(raw_superjob, raw_trudvsem, settings, raw_hh)[0]
 
 
 def _hh_clients(settings: Settings) -> list[HHClient]:
@@ -180,7 +188,7 @@ def fetch_raw(settings: Settings) -> RawBundle:
 def refresh(settings: Settings, db: DB) -> dict:
     started_at = _now()
     raw = fetch_raw(settings)
-    vacancies = build(raw.superjob, raw.trudvsem, settings, raw.hh)
+    vacancies, rejected = evaluate(raw.superjob, raw.trudvsem, settings, raw.hh)
     fresh = 0
     broken = 0
     for vacancy in vacancies:
@@ -190,10 +198,12 @@ def refresh(settings: Settings, db: DB) -> dict:
         except Exception as error:  # одна битая строка не роняет весь прогон
             broken += 1
             log.warning("не сохранилась %s: %s", vacancy.key, error)
+    deactivated = db.deactivate(rejected)
     stats = {
         "fetched": len(raw.superjob) + len(raw.trudvsem) + len(raw.hh),
         "relevant": len(vacancies),
         "fresh": fresh,
+        "deactivated": deactivated,
         "total": db.count(),
         "superjob_fetched": len(raw.superjob),
         "trudvsem_fetched": len(raw.trudvsem),

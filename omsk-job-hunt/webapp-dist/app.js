@@ -358,6 +358,7 @@ function renderPremium(isPremium) {
   $('premium-active').hidden = !premium;
   $('premium-buy').textContent = PREMIUM_PRICE;
   $('premium-banner').hidden = premium;
+  $('analytics-premium').hidden = premium;
   document.querySelectorAll('[data-lock]').forEach((icon) => {
     icon.hidden = premium;
   });

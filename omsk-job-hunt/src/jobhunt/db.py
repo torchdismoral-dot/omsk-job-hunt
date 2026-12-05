@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS vacancies (
   first_seen_at   TEXT NOT NULL,
   last_seen_at    TEXT NOT NULL,
   red_flags       TEXT,
-  raw             TEXT
+  raw             TEXT,
+  active          INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS sent_vacancies (
@@ -170,7 +171,12 @@ class DB:
     def _migrate(self) -> None:
         """Догоняет схему базы, созданной прошлой версией."""
         have = {row[1] for row in self.conn.execute("PRAGMA table_info(vacancies)")}
-        for column, decl in (("description", "TEXT"), ("lat", "REAL"), ("lng", "REAL")):
+        for column, decl in (
+            ("description", "TEXT"),
+            ("lat", "REAL"),
+            ("lng", "REAL"),
+            ("active", "INTEGER NOT NULL DEFAULT 1"),
+        ):
             if column not in have:
                 self.conn.execute(f"ALTER TABLE vacancies ADD COLUMN {column} {decl}")
 
@@ -215,18 +221,6 @@ class DB:
         ).fetchone()
         now = _now()
         flags = json.dumps(vacancy.red_flags, ensure_ascii=False)
-        if exists:
-            self.conn.execute(
-                """UPDATE vacancies
-                   SET last_seen_at = ?, red_flags = ?, salary_from = ?,
-                       salary_to = ?, url = ?, description = ?, lat = ?, lng = ?
-                   WHERE key = ?""",
-                (now, flags, vacancy.salary_from, vacancy.salary_to,
-                 vacancy.url, vacancy.description, vacancy.lat, vacancy.lng,
-                 vacancy.key),
-            )
-            self.conn.commit()
-            return False
         values = {
             "key": vacancy.key,
             "source": vacancy.source,
@@ -246,6 +240,17 @@ class DB:
             "lat": vacancy.lat,
             "lng": vacancy.lng,
         }
+        if exists:
+            updatable = [f for f in FIELDS if f != "key"]
+            assignments = ", ".join(f"{f} = ?" for f in updatable)
+            self.conn.execute(
+                f"""UPDATE vacancies
+                    SET {assignments}, last_seen_at = ?, red_flags = ?, active = 1
+                    WHERE key = ?""",
+                [values[f] for f in updatable] + [now, flags, vacancy.key],
+            )
+            self.conn.commit()
+            return False
         placeholders = ", ".join("?" for _ in FIELDS) + ", ?, ?, ?"
         self.conn.execute(
             f"INSERT INTO vacancies ({', '.join(FIELDS)}, first_seen_at, "
@@ -254,6 +259,15 @@ class DB:
         )
         self.conn.commit()
         return True
+
+    def deactivate(self, keys) -> int:
+        """Убирает из выдачи вакансии, которые перестали проходить фильтры; вернёт число изменённых."""
+        cursor = self.conn.executemany(
+            "UPDATE vacancies SET active = 0 WHERE key = ? AND active = 1",
+            [(key,) for key in keys],
+        )
+        self.conn.commit()
+        return cursor.rowcount
 
     def _to_vacancy(self, row: sqlite3.Row) -> Vacancy:
         return Vacancy(
@@ -279,14 +293,14 @@ class DB:
 
     def all(self) -> list[Vacancy]:
         rows = self.conn.execute(
-            "SELECT * FROM vacancies ORDER BY published_at DESC"
+            "SELECT * FROM vacancies WHERE active = 1 ORDER BY published_at DESC"
         ).fetchall()
         return [self._to_vacancy(row) for row in rows]
 
     def unsent(self, user_id: int) -> list[Vacancy]:
         rows = self.conn.execute(
             """SELECT * FROM vacancies
-               WHERE key NOT IN (
+               WHERE active = 1 AND key NOT IN (
                  SELECT vacancy_id FROM sent_vacancies WHERE user_id = ?
                )
                ORDER BY published_at DESC""",
@@ -483,7 +497,7 @@ class DB:
         rows = self.conn.execute(
             """SELECT v.* FROM favorites f
                JOIN vacancies v ON v.key = f.vacancy_id
-               WHERE f.user_id = ?
+               WHERE f.user_id = ? AND v.active = 1
                ORDER BY f.created_at DESC, f.id DESC""",
             (user_id,),
         ).fetchall()
@@ -556,7 +570,9 @@ class DB:
         return dict(row) if row else None
 
     def count(self) -> int:
-        return self.conn.execute("SELECT COUNT(*) FROM vacancies").fetchone()[0]
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM vacancies WHERE active = 1"
+        ).fetchone()[0]
 
     def close(self) -> None:
         self.conn.close()
