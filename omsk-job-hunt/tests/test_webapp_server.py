@@ -143,7 +143,12 @@ def test_security_headers_on_every_response():
         _, headers, _ = fetch(path)
         assert headers["X-Content-Type-Options"] == "nosniff"
         assert headers["Cache-Control"] == "no-store"
-        assert "https://telegram.org" in headers["Content-Security-Policy"]
+        script_sources = next(
+            directive.split()[1:]
+            for directive in headers["Content-Security-Policy"].split(";")
+            if directive.strip().startswith("script-src ")
+        )
+        assert {"https://telegram.org", "https://cdn.jsdelivr.net"} <= set(script_sources)
 
 
 def test_shipped_static_files_exist():

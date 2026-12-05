@@ -3,10 +3,11 @@ import hashlib
 import hmac
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from aiohttp import web
+import pytest
+from aiohttp import ClientError, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from jobhunt.config import Settings
@@ -74,9 +75,9 @@ def make_db(tmp_path, vacancies=(), prefs=None):
     return str(path)
 
 
-def run_api(db_path, scenario, token=TOKEN):
+def run_api(db_path, scenario, token=TOKEN, settings=None):
     async def go():
-        app = create_app(api=ApiDeps(bot_token=token, settings=Settings(), db_path=db_path))
+        app = create_app(api=ApiDeps(bot_token=token, settings=settings or Settings(), db_path=db_path))
         async with TestClient(TestServer(app)) as client:
             return await scenario(client)
 
@@ -647,6 +648,45 @@ def test_premium_gate_requires_signed_init_data(tmp_path):
     assert run_with_premium_probe(db_path, scenario) == 401
 
 
+@pytest.mark.parametrize(
+    ("access", "expected_status"),
+    [("anonymous", 401), ("free", 403), ("expired", 403), ("active", 200), ("admin", 200)],
+)
+def test_registered_premium_routes_enforce_access(tmp_path, monkeypatch, access, expected_status):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("YANDEX_GPT_KEY", raising=False)
+    prefs = None if access == "admin" else UserSettings(user_id=USER_ID)
+    db_path = make_db(tmp_path, [V(1)], prefs=prefs)
+    if access in ("expired", "active"):
+        db = DB(db_path)
+        db.register_contact(USER_ID)
+        db.register_contact(USER_ID + 1, referred_by=USER_ID)
+        now = datetime.now(timezone.utc) - timedelta(days=8 if access == "expired" else 0)
+        assert db.reward_referrer(USER_ID + 1, 7, now=now) is not None
+        db.close()
+
+    async def scenario(client):
+        headers = {} if access == "anonymous" else auth_header()
+        json_body = {"vacancy_id": "superjob:1"}
+        requests = [
+            await client.post("/api/generate_cover_letter", headers=headers, json=json_body),
+            await client.post("/api/vacancy_summary", headers=headers, json=json_body),
+            await client.get("/api/analytics/salaries", headers=headers),
+        ]
+        return [(response.status, await response.json()) for response in requests]
+
+    settings = Settings(admin_id=USER_ID if access == "admin" else None)
+    results = run_api(db_path, scenario, settings=settings)
+    for (status, body), field in zip(results, ("letter", "summary", "items")):
+        assert status == expected_status
+        if status == 403:
+            assert body == {"error": "premium_required", "message": "Доступно только в Premium"}
+        elif status == 200:
+            assert field in body
+            if field == "items":
+                assert body == {"currency": "RUB", "total_count": 0, "items": []}
+
+
 def test_free_user_does_not_see_fresh_vacancies(tmp_path):
     db_path = make_db(
         tmp_path, [V(1), V(2)], prefs=UserSettings(user_id=USER_ID, city="Омск", min_salary=0)
@@ -769,36 +809,86 @@ def test_cover_letter_calls_llm_when_key_set(monkeypatch):
     assert "Кассир" in seen["prompt"] and "Магнит" in seen["prompt"] and "Работа с кассой" in seen["prompt"]
 
 
-def test_cover_letter_falls_back_to_template_on_llm_error(monkeypatch):
-    import aiohttp
+@pytest.mark.parametrize("provider", ["openai", "yandex"])
+@pytest.mark.parametrize(
+    "result",
+    [
+        ClientError("provider unavailable"),
+        asyncio.TimeoutError(),
+        json.JSONDecodeError("invalid JSON", "!", 0),
+        {},
+        None,
+        ["text"],
+        " \n\t ",
+        "  Готовое письмо  ",
+    ],
+    ids=["http-error", "timeout", "invalid-json", "missing-fields", "null", "non-text", "blank", "valid"],
+)
+def test_cover_letter_returns_template_on_provider_failure(tmp_path, monkeypatch, provider, result):
     from jobhunt.web import cover_letter
 
-    async def broken(session, api_key, prompt):
-        raise aiohttp.ClientError("boom")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("YANDEX_GPT_KEY", "test-key")
+    monkeypatch.setenv("YANDEX_FOLDER_ID", "test-folder")
+    if provider == "openai":
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
 
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    monkeypatch.setattr(cover_letter, "_openai", broken)
-    source = cover_letter.LetterSource(title="Кассир", company=None, description=None)
-    letter = asyncio.run(cover_letter.generate(source))
-    assert "Кассир" in letter and "вашу компанию" in letter
+    class ProviderResponse:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        def raise_for_status(self):
+            pass
+
+        async def json(self):
+            if isinstance(result, Exception):
+                raise result
+            if result == {}:
+                return result
+            if provider == "openai":
+                return {"choices": [{"message": {"content": result}}]}
+            return {"result": {"alternatives": [{"message": {"text": result}}]}}
+
+    monkeypatch.setattr(cover_letter.aiohttp.ClientSession, "post", lambda *a, **k: ProviderResponse())
+    vacancy = V(1)
+    db_path = make_db(tmp_path, [vacancy], prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+
+    status, body = run_api(db_path, cover_request({"vacancy_id": vacancy.key}, auth_header()))
+    source = cover_letter.LetterSource(vacancy.title, vacancy.company, vacancy.description)
+    expected = "Готовое письмо" if result == "  Готовое письмо  " else cover_letter.template_letter(source)
+    assert status == 200
+    assert body == {"ok": True, "vacancy_id": vacancy.key, "letter": expected}
 
 
 def test_salary_stats_averages_by_sphere_and_skips_unknowns():
     from jobhunt.web.api import salary_stats
 
     vacancies = [
-        V(1, title="Кассир", salary_from=30000),
-        V(2, title="Кассир смены", salary_from=40000),
-        V(3, title="Программист", salary_from=100000),
-        V(4, title="Кассир", salary_from=None),
-        V(5, title="Грузчик", salary_from=0),
-        V(6, title="Непонятная должность", salary_from=90000),
-        V(7, title="Курьер", salary_from=50000, red_flags=["взыскан"]),
+        V(1, title="Кассир", salary_from=30000, salary_to=90000, experience="Без опыта"),
+        V(2, title="Кассир смены", salary_from=40000, experience="Без опыта"),
+        V(3, title="Программист", salary_from=100000, experience="Без опыта"),
+        V(4, title="Кассир", salary_from=None, salary_to=55000, experience="Без опыта"),
+        V(5, title="Грузчик", salary_from=0, experience="Без опыта"),
+        V(6, title="Непонятная должность", salary_from=90000, experience="Без опыта"),
+        V(7, title="Курьер", red_flags=["взыскан"], experience="Без опыта"),
+        V(8, title="Кассир", salary_from=-1, experience="Без опыта"),
+        V(9, title="Кассир", currency="USD", experience="Без опыта"),
+        V(10, title="Кассир", city="Москва", is_remote=True, experience="Без опыта"),
+        V(11, title="Кассир", city=None, experience="Без опыта"),
+        V(12, title="Кассир", experience=None),
+        V(13, title="Кассир", salary_from=35000, experience="Не имеет значения"),
+        V(14, title="Кассир", experience="От 1 года"),
     ]
     rows = salary_stats(vacancies)
     assert rows == [
         {"sphere": "it", "label": "💻 IT и интернет", "average": 100000, "count": 1},
-        {"sphere": "banking", "label": "💼 Банки и финансы", "average": 35000, "count": 2},
+        {"sphere": "banking", "label": "💼 Банки и финансы", "average": 35000, "count": 3},
     ]
 
 
@@ -816,23 +906,31 @@ def test_salary_analytics_requires_premium(tmp_path):
 def test_salary_analytics_returns_averages_for_premium(tmp_path):
     db_path = make_db(
         tmp_path,
-        [V(1, title="Кассир", salary_from=30000), V(2, title="Кассир", salary_from=50000)],
+        [
+            V(1, title="Кассир", salary_from=30000, experience="Без опыта"),
+            V(2, title="Кассир", salary_from=50000, experience="Без опыта"),
+            V(3, title="Кассир", salary_from=90000, experience="Без опыта"),
+            V(4, title="Программист", salary_from=100000, experience="Без опыта"),
+        ],
         prefs=UserSettings(user_id=USER_ID),
     )
     db = DB(db_path)
     db.set_premium(USER_ID, True)
+    db.deactivate(["superjob:3"])
     db.close()
 
     async def scenario(client):
         response = await client.get("/api/analytics/salaries", headers=auth_header())
         return response.status, await response.json()
 
-    status, body = run_api(db_path, scenario)
-    assert status == 200
-    assert body["currency"] == "RUB"
-    assert body["items"] == [
-        {"sphere": "banking", "label": "💼 Банки и финансы", "average": 40000, "count": 2}
-    ]
+    assert run_api(db_path, scenario) == (200, {
+        "currency": "RUB",
+        "total_count": 3,
+        "items": [
+            {"sphere": "it", "label": "💻 IT и интернет", "average": 100000, "count": 1},
+            {"sphere": "banking", "label": "💼 Банки и финансы", "average": 40000, "count": 2},
+        ],
+    })
 
 
 def run_referrals(db_path, scenario, bot_username="omwork_bot"):

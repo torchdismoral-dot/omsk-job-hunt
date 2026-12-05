@@ -2,4 +2,4 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Cache-Control: no-store
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-eval' https://telegram.org https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://omwork-moralcode.msk1.amvera.tech
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-eval' https://telegram.org https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://omwork-moralcode.msk1.amvera.tech

@@ -455,10 +455,17 @@ def sphere_of(vacancy) -> str | None:
 
 
 def salary_stats(vacancies: Iterable) -> list[dict]:
-    """Средняя salary_from по сферам. Вакансии без зарплаты и без сферы не учитываются."""
+    """Средняя нижняя граница зарплаты по сферам для вакансий в Омске без опыта."""
     buckets: dict[str, list[int]] = {}
     for vacancy in vacancies:
-        if vacancy.red_flags or not vacancy.salary_from or vacancy.salary_from <= 0:
+        if (
+            vacancy.red_flags
+            or (vacancy.city or "").strip().casefold() != DEFAULT_CITY.casefold()
+            or (vacancy.experience or "").strip().casefold() not in {"без опыта", "не имеет значения"}
+            or vacancy.currency != "RUB"
+            or vacancy.salary_from is None
+            or vacancy.salary_from <= 0
+        ):
             continue
         key = sphere_of(vacancy)
         if key is None:
@@ -482,7 +489,7 @@ async def salary_analytics(request: web.Request) -> web.Response:
         rows = salary_stats(db.all())
     finally:
         db.close()
-    return _json({"currency": "RUB", "items": rows})
+    return _json({"currency": "RUB", "total_count": sum(row["count"] for row in rows), "items": rows})
 
 
 async def add_favorite(request: web.Request) -> web.Response:

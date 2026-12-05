@@ -2,6 +2,7 @@
 
 const API_BASE = 'https://omwork-moralcode.msk1.amvera.tech';
 const REQUEST_TIMEOUT_MS = 15000;
+const LETTER_TIMEOUT_MS = 40000;
 const STATES = ['loading', 'error', 'feed', 'profile', 'analytics', 'no-bot'];
 const BOT_LINK = 'https://t.me/omwork_bot';
 const PREMIUM_PRICE = 'Купить за 100 ₽';
@@ -76,12 +77,12 @@ function errorText(error) {
   return NETWORK_ERROR;
 }
 
-async function call(path, body, method) {
+async function call(path, body, method, timeout = REQUEST_TIMEOUT_MS) {
   const options = {
     method: method || (body ? 'POST' : 'GET'),
     headers: { Authorization: 'tma ' + initData },
     cache: 'no-store',
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    signal: AbortSignal.timeout(timeout)
   };
   if (body) {
     options.headers['Content-Type'] = 'application/json';
@@ -231,7 +232,7 @@ function buildCard(template, item) {
   card.querySelectorAll('[data-lock]').forEach((icon) => {
     icon.hidden = premium;
   });
-  card.querySelector('[data-letter]').addEventListener('click', () => onLetterClick(item));
+  bindLetter(item, card, body);
   const summaryButton = card.querySelector('[data-summary]');
   summaryButton.hidden = !description;
   summaryButton.addEventListener('click', () => onSummaryClick(item, card));
@@ -440,14 +441,26 @@ function showToast(text) {
   }, TOAST_MS);
 }
 
-function openPremiumModal() {
+let premiumOpener = null;
+
+function openPremiumModal(opener = document.activeElement) {
+  if (!$('premium-modal').hidden) return;
   haptic();
+  premiumOpener = opener;
   $('premium-modal').hidden = false;
-  $('modal-go-profile').focus();
+  $('app-shell').inert = true;
+  $('modal-pay').focus();
 }
 
 function closePremiumModal() {
   $('premium-modal').hidden = true;
+  $('app-shell').inert = false;
+  if (premiumOpener?.isConnected) premiumOpener.focus({ preventScroll: true });
+  premiumOpener = null;
+}
+
+function premiumDenied(error) {
+  return error instanceof ApiError && error.status === 403;
 }
 
 let salaryChart = null;
@@ -463,69 +476,124 @@ function chartPalette() {
   };
 }
 
+const formatNumber = (value) => Number(value).toLocaleString('ru-RU');
+
+function sphereLabel(label) {
+  return label.replace(/^[\p{Extended_Pictographic}️‍]+\s*/u, '');
+}
+
 function renderSalaryChart() {
-  if (!salaryData || !window.Chart) return;
-  const rows = salaryData.items;
-  $('analytics-empty').hidden = rows.length > 0;
-  $('analytics-chart-wrap').hidden = rows.length === 0;
-  if (!rows.length) return;
+  if (salaryChart) salaryChart.destroy();
+  salaryChart = null;
+  const rows = salaryData?.items || [];
+  $('analytics-chart-wrap').hidden = !window.Chart || !rows.length;
+  if (!rows.length || !window.Chart) return;
 
   const palette = chartPalette();
-  const config = {
+  const canvas = $('salary-chart');
+  const labels = rows.map((row) => sphereLabel(row.label));
+  const font = { size: 12, family: window.Chart.defaults.font.family };
+  const ctx = canvas.getContext('2d');
+  ctx.save();
+  ctx.font = `${font.size}px ${font.family}`;
+  const words = labels.map((label) => label.split(/\s+/u));
+  const labelWidth = Math.ceil(Math.max(80, ...words.flat().map((word) => ctx.measureText(word).width)));
+  const tickLabels = words.map((parts) => {
+    const lines = [];
+    for (const word of parts) {
+      const last = lines.length - 1;
+      const next = last >= 0 ? `${lines[last]} ${word}` : word;
+      if (last >= 0 && ctx.measureText(next).width <= labelWidth) lines[last] = next;
+      else lines.push(word);
+    }
+    return lines;
+  });
+  ctx.restore();
+  // Leave room for the ruble scale; scroll the chart rather than splitting words.
+  $('salary-chart-size').style.minWidth = `${90 + (labelWidth + 10) * rows.length}px`;
+  const chart = new window.Chart(canvas, {
     type: 'bar',
     data: {
-      labels: rows.map((row) => row.label),
+      labels,
       datasets: [{
         label: 'Средняя зарплата, ₽',
         data: rows.map((row) => row.average),
         backgroundColor: palette.fill,
         borderColor: palette.border,
         borderWidth: 1.5,
-        borderRadius: 8,
-        maxBarThickness: 40
+        borderRadius: 6,
+        maxBarThickness: 36
       }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      animation: { duration: 400 },
+      animation: { duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280 },
       plugins: {
         legend: { display: false },
-        tooltip: {
-          callbacks: {
-            label: (ctx) => ' ' + Number(ctx.parsed.y).toLocaleString('ru-RU') + ' ₽ · ' + rows[ctx.dataIndex].count + ' вак.'
-          }
-        }
+        tooltip: { callbacks: {
+          label: (ctx) => `${formatNumber(ctx.parsed.y)} ₽ · ${formatNumber(rows[ctx.dataIndex].count)} вак.`
+        } }
       },
       scales: {
-        x: { ticks: { color: palette.text, maxRotation: 45, minRotation: 0, autoSkip: false, font: { size: 11 } }, grid: { display: false } },
-        y: { beginAtZero: true, ticks: { color: palette.text, callback: (v) => (v / 1000) + ' тыс' }, grid: { color: palette.grid } }
+        x: { ticks: {
+          color: palette.text, maxRotation: 0, autoSkip: false, font,
+          callback: (value) => tickLabels[value]
+        }, grid: { display: false } },
+        y: { beginAtZero: true, ticks: { color: palette.text, callback: (v) => `${formatNumber(v / 1000)} тыс. ₽` }, grid: { color: palette.grid } }
       }
     }
-  };
-  if (salaryChart) salaryChart.destroy();
-  salaryChart = new window.Chart($('salary-chart'), config);
+  });
+  salaryChart = chart;
+}
+
+function renderSalaryDetails() {
+  const rows = salaryData?.items || [];
+  const hasData = rows.length > 0;
+  for (const id of ['sample', 'leader', 'method', 'values']) $('analytics-' + id).hidden = !hasData;
+  $('analytics-empty').hidden = !salaryData || hasData;
+  $('analytics-values').replaceChildren();
+  if (!hasData) return;
+  const count = salaryData.total_count ?? rows.reduce((total, row) => total + row.count, 0);
+  $('analytics-sample').textContent = `В расчёте: ${formatNumber(count)} ${plural(count, 'вакансия', 'вакансии', 'вакансий')}`;
+  const highest = Math.max(...rows.map((row) => row.average));
+  const leaders = rows.filter((row) => row.average === highest).map((row) => `«${sphereLabel(row.label)}»`);
+  $('analytics-leader').textContent = leaders.length === 1
+    ? `В сфере ${leaders[0]} сейчас самые высокие зарплаты — в среднем ${formatNumber(highest)} ₽.`
+    : `Самая высокая средняя зарплата — ${formatNumber(highest)} ₽. Сферы: ${leaders.join(', ')}.`;
+  for (const row of rows) {
+    const entry = document.createElement('li');
+    entry.textContent = `${sphereLabel(row.label)} — ${formatNumber(row.average)} ₽ · ${formatNumber(row.count)} вак.`;
+    $('analytics-values').append(entry);
+  }
 }
 
 async function showAnalytics() {
   const seq = ++requestSeq;
   showState('analytics');
+  salaryData = null;
+  renderSalaryDetails();
+  renderSalaryChart();
   $('analytics-error').hidden = true;
+  $('analytics-loading').hidden = false;
   try {
     const data = await call('/api/analytics/salaries');
     if (seq !== requestSeq) return;
     salaryData = data;
+    renderSalaryDetails();
     renderSalaryChart();
   } catch (error) {
     if (seq !== requestSeq) return;
-    if (error instanceof ApiError && error.status === 403) {
-      premium = false;
+    if (premiumDenied(error)) {
+      renderPremium(false);
       switchTab('profile');
-      openPremiumModal();
+      openPremiumModal($('open-analytics'));
       return;
     }
     $('analytics-error').textContent = errorText(error);
     $('analytics-error').hidden = false;
+  } finally {
+    if (seq === requestSeq) $('analytics-loading').hidden = true;
   }
 }
 
@@ -549,58 +617,103 @@ function onSummaryClick(item, card) {
     });
 }
 
-function onLetterClick(item) {
-  if (!premium) {
-    openPremiumModal();
-    return;
-  }
-  openLetterModal(item);
-}
+let letterPanelId = 0;
 
-async function openLetterModal(item) {
-  haptic();
-  $('letter-title').textContent = item.title;
-  $('letter-text').hidden = true;
-  $('letter-error').hidden = true;
-  $('letter-copy').hidden = true;
-  $('letter-open').hidden = true;
-  $('letter-loading').hidden = false;
-  $('letter-modal').hidden = false;
-  $('letter-close').focus();
-  try {
-    const data = await call('/api/generate_cover_letter', { vacancy_id: item.key });
-    $('letter-text').textContent = data.letter;
-    $('letter-text').hidden = false;
-    $('letter-copy').hidden = false;
-    if (isHttps(item.url)) {
-      $('letter-open').href = item.url;
-      $('letter-open').hidden = false;
+function bindLetter(item, card, collapse) {
+  const get = (name) => card.querySelector(`[data-letter${name ? '-' + name : ''}]`);
+  const action = get('');
+  const label = get('label');
+  const panel = get('panel');
+  const loading = get('loading');
+  const text = get('text');
+  const copy = get('copy');
+  const status = get('status');
+  const failure = get('error');
+  const initialLabel = label.textContent;
+  let busy = false;
+  let copyTimer;
+  panel.id = `cover-letter-${++letterPanelId}`;
+  action.setAttribute('aria-controls', panel.id);
+  const isOpen = () => action.getAttribute('aria-expanded') === 'true';
+  const setOpen = (open) => {
+    panel.style.maxHeight = `${panel.getBoundingClientRect().height}px`;
+    action.setAttribute('aria-expanded', String(open));
+    panel.inert = !open;
+    panel.classList.toggle('is-open', open);
+    // Commit the starting height before transitioning to the measured content height.
+    void panel.offsetHeight;
+    const target = open ? panel.scrollHeight : 0;
+    panel.style.maxHeight = `${target}px`;
+    if (open && (Math.abs(panel.getBoundingClientRect().height - target) < 1
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      panel.style.maxHeight = 'none';
     }
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 403) {
-      closeLetterModal();
-      openPremiumModal();
+  };
+  panel.addEventListener('transitionend', (event) => {
+    if (event.target === panel && event.propertyName === 'max-height' && isOpen()) {
+      panel.style.maxHeight = 'none';
+    }
+  });
+  const updateLabel = () => {
+    label.textContent = busy ? 'Готовим письмо…' : text.hidden
+      ? (failure.hidden ? initialLabel : 'Повторить генерацию письма')
+      : (isOpen() ? 'Свернуть письмо' : 'Развернуть письмо');
+  };
+  action.addEventListener('click', async () => {
+    if (!premium) return openPremiumModal(action);
+    if (busy) return;
+    if (!text.hidden) {
+      setOpen(!isOpen());
+      updateLabel();
       return;
     }
-    $('letter-error').textContent = errorText(error);
-    $('letter-error').hidden = false;
-  } finally {
-    $('letter-loading').hidden = true;
-  }
-}
-
-function closeLetterModal() {
-  $('letter-modal').hidden = true;
-}
-
-async function copyLetter() {
-  const text = $('letter-text').textContent;
-  try {
-    await navigator.clipboard.writeText(text);
-    showToast('Письмо скопировано');
-  } catch (error) {
-    showToast('Не удалось скопировать. Выдели текст вручную.');
-  }
+    haptic();
+    busy = true;
+    action.setAttribute('aria-disabled', 'true');
+    failure.hidden = true;
+    loading.hidden = false;
+    setOpen(true);
+    updateLabel();
+    try {
+      const data = await call('/api/generate_cover_letter', { vacancy_id: item.key }, 'POST', LETTER_TIMEOUT_MS);
+      if (!card.isConnected) return;
+      if (typeof data.letter !== 'string' || !data.letter.trim()) throw new ApiError(502);
+      text.textContent = data.letter;
+      text.hidden = false;
+      copy.hidden = false;
+    } catch (error) {
+      if (!card.isConnected) return;
+      if (premiumDenied(error)) {
+        renderPremium(false);
+        setOpen(false);
+        if (!collapse.inert && !$('state-feed').hidden && $('onboarding').hidden) openPremiumModal(action);
+        return;
+      }
+      failure.textContent = errorText(error);
+      failure.hidden = false;
+    } finally {
+      busy = false;
+      action.removeAttribute('aria-disabled');
+      loading.hidden = true;
+      if (card.isConnected && isOpen()) setOpen(true);
+      updateLabel();
+    }
+  });
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text.textContent);
+      if (!card.isConnected) return;
+      clearTimeout(copyTimer);
+      copy.textContent = '✅ Скопировано!';
+      status.textContent = 'Письмо скопировано';
+      copyTimer = setTimeout(() => {
+        copy.textContent = '📋 Скопировать';
+        status.textContent = '';
+      }, 2000);
+    } catch {
+      if (card.isConnected) showToast('Не удалось скопировать. Выдели текст вручную.');
+    }
+  });
 }
 
 function switchTab(name) {
@@ -933,15 +1046,7 @@ document.addEventListener('DOMContentLoaded', () => {
     button.addEventListener('click', () => setTheme(button.dataset.theme));
   });
   $('modal-close').addEventListener('click', closePremiumModal);
-  $('letter-close').addEventListener('click', closeLetterModal);
-  $('letter-copy').addEventListener('click', copyLetter);
-  $('letter-modal').addEventListener('click', (event) => {
-    if (event.target === event.currentTarget) closeLetterModal();
-  });
-  $('modal-go-profile').addEventListener('click', () => {
-    closePremiumModal();
-    switchTab('profile');
-  });
+  $('modal-pay').addEventListener('click', () => showToast(PAYMENT_SOON));
   $('premium-modal').addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closePremiumModal();
   });
@@ -949,9 +1054,12 @@ document.addEventListener('DOMContentLoaded', () => {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', onSystemThemeChange);
   }
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    if (!$('premium-modal').hidden) closePremiumModal();
-    if (!$('letter-modal').hidden) closeLetterModal();
+    if ($('premium-modal').hidden) return;
+    if (event.key === 'Escape') closePremiumModal();
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      (document.activeElement === $('modal-pay') ? $('modal-close') : $('modal-pay')).focus();
+    }
   });
   start();
 });

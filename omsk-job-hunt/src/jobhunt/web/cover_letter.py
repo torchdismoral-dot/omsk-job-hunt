@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from dataclasses import dataclass
@@ -50,7 +51,7 @@ def template_letter(source: LetterSource) -> str:
     )
 
 
-async def _openai(session: aiohttp.ClientSession, api_key: str, prompt: str) -> str:
+async def _openai(session: aiohttp.ClientSession, api_key: str, prompt: str) -> object:
     payload = {
         "model": OPENAI_MODEL,
         "messages": [
@@ -62,10 +63,10 @@ async def _openai(session: aiohttp.ClientSession, api_key: str, prompt: str) -> 
     async with session.post(OPENAI_URL, json=payload, headers=headers) as response:
         response.raise_for_status()
         data = await response.json()
-    return data["choices"][0]["message"]["content"].strip()
+    return data["choices"][0]["message"]["content"]
 
 
-async def _yandex(session: aiohttp.ClientSession, api_key: str, folder_id: str, prompt: str) -> str:
+async def _yandex(session: aiohttp.ClientSession, api_key: str, folder_id: str, prompt: str) -> object:
     payload = {
         "modelUri": f"gpt://{folder_id}/yandexgpt-lite",
         "completionOptions": {"temperature": 0.6, "maxTokens": "800"},
@@ -78,7 +79,7 @@ async def _yandex(session: aiohttp.ClientSession, api_key: str, folder_id: str, 
     async with session.post(YANDEX_URL, json=payload, headers=headers) as response:
         response.raise_for_status()
         data = await response.json()
-    return data["result"]["alternatives"][0]["message"]["text"].strip()
+    return data["result"]["alternatives"][0]["message"]["text"]
 
 
 async def generate(source: LetterSource) -> str:
@@ -94,8 +95,12 @@ async def generate(source: LetterSource) -> str:
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             if openai_key:
-                return await _openai(session, openai_key, prompt)
-            return await _yandex(session, yandex_key, yandex_folder, prompt)
-    except (aiohttp.ClientError, KeyError, IndexError, TypeError, ValueError) as error:
-        log.warning("LLM недоступна, отдаём шаблон: %s", error)
+                raw = await _openai(session, openai_key, prompt)
+            else:
+                raw = await _yandex(session, yandex_key, yandex_folder, prompt)
+        if not isinstance(raw, str) or not (letter := raw.strip()):
+            raise ValueError("LLM вернула пустой ответ или не текст")
+        return letter
+    except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, IndexError, TypeError, ValueError) as error:
+        log.warning("LLM недоступна, отдаём шаблон: %s", type(error).__name__)
         return template_letter(source)
