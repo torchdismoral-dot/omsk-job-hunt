@@ -848,10 +848,6 @@ function renderSettingsSummary() {
   $('settings-summary').textContent = `Сферы: ${spheres}. Зарплата от ${salary} ₽. Скрываю: ${flags}.`;
 }
 
-function wantsOnboarding() {
-  return new URLSearchParams(window.location.search).get('onboarding') === '1';
-}
-
 async function start() {
   showState('loading');
   const app = webApp();
@@ -869,8 +865,7 @@ async function start() {
     showError(errorText(error));
     return;
   }
-  const forced = wantsOnboarding() && !onboardingShown;
-  if (!profile || !profile.onboarded || forced) {
+  if (!onboardingShown) {
     onboardingShown = true;
     openOnboarding();
     return;
