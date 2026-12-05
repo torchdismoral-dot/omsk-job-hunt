@@ -108,16 +108,20 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
     async def finish_onboarding(message: Message, user_id: int, state: FSMContext) -> None:
         await state.set_state(Onboarding.finish)
         data = await draft(state)
-        prefs = UserSettings(
-            user_id=user_id,
-            city=data["city"],
-            remote=data["remote"],
-            stop_words=data["stop_words"],
-            job_types=data["job_types"],
-            min_salary=data["min_salary"],
-        )
         db = DB(db_path)
         try:
+            # The wizard doesn't edit digest preferences. Read the latest value at save time.
+            current = db.get_user_settings(user_id)
+            prefs = UserSettings(
+                user_id=user_id,
+                city=data["city"],
+                remote=data["remote"],
+                stop_words=data["stop_words"],
+                job_types=data["job_types"],
+                min_salary=data["min_salary"],
+            )
+            if current is not None:
+                prefs.digest_enabled = current.digest_enabled
             db.save_user_settings(prefs)
             reward = db.reward_referrer(user_id, REFERRAL_DAYS)
             found = load(db, settings, prefs, "date")

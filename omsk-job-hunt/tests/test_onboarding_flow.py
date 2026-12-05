@@ -450,6 +450,41 @@ def command_update(bot, update_id, text):
     return Update.model_validate(payload, context={"bot": bot})
 
 
+def test_settings_command_preserves_disabled_digest(tmp_path):
+    bot = RecordingBot()
+    dispatcher, db_path = make_dispatcher(tmp_path)
+    db = DB(db_path)
+    db.save_user_settings(UserSettings(user_id=777, digest_enabled=False))
+    db.close()
+
+    async def run():
+        steps = [
+            command_update(bot, 1, "/settings"),
+            callback_update(bot, 2, "ob:loc:remote"),
+            callback_update(bot, 3, "ob:jt:done"),
+            callback_update(bot, 4, "ob:sw:done"),
+            callback_update(bot, 5, "ob:sal:55000"),
+        ]
+        for update in steps:
+            await dispatcher.feed_update(bot, update)
+
+    asyncio.run(run())
+
+    db = DB(db_path)
+    prefs = db.get_user_settings(777)
+    db.close()
+    assert prefs is not None
+    assert prefs.city is None
+    assert prefs.remote is True
+    assert prefs.min_salary == 55000
+    assert prefs.digest_enabled is False
+
+    _, text, menu = bot.sent[-1]
+    assert "Настройки сохранены!" in text
+    labels = [button.text for row in menu.inline_keyboard for button in row]
+    assert "🔕 Рассылка: выкл" in labels
+
+
 def test_referral_deep_link_rewards_inviter_after_onboarding(tmp_path):
     bot = RecordingBot()
     dispatcher, db_path = make_dispatcher(tmp_path)
