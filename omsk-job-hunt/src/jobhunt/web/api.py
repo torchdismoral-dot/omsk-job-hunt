@@ -258,12 +258,13 @@ async def auth(request: web.Request) -> web.Response:
     db = DB(request.app[DB_PATH_KEY])
     try:
         prefs = db.get_user_settings(user_id)
+        onboarded = db.webapp_onboarded(user_id)
     finally:
         db.close()
     admin_id = request.app[SETTINGS_KEY].admin_id
-    return _json(
-        {"ok": True, "profile": profile_json(prefs, user_id, admin_id), "options": onboarding_options()}
-    )
+    profile = profile_json(prefs, user_id, admin_id)
+    profile["onboarded"] = onboarded
+    return _json({"ok": True, "profile": profile, "options": onboarding_options()})
 
 
 async def vacancies(request: web.Request) -> web.Response:
@@ -318,6 +319,7 @@ async def save_settings(request: web.Request) -> web.Response:
         if errors:
             return _error(400, "; ".join(errors))
         db.save_user_settings(prefs)
+        db.mark_webapp_onboarded(user_id)
         reward = db.reward_referrer(user_id, REFERRAL_DAYS)
         saved = db.get_user_settings(user_id)
     finally:
@@ -332,7 +334,9 @@ async def save_settings(request: web.Request) -> web.Response:
         if reward is not None:
             log.warning("REFERRAL: reward +%s days to %s for user %s (webapp)", REFERRAL_DAYS, reward[0], user_id)
             await notify_inviter(bot, *reward)
-    return _json({"ok": True, "profile": profile_json(saved, user_id, admin_id)})
+    profile = profile_json(saved, user_id, admin_id)
+    profile["onboarded"] = True
+    return _json({"ok": True, "profile": profile})
 
 
 def authorized_user(request: web.Request) -> int | None:

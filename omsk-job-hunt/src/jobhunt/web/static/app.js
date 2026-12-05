@@ -870,7 +870,7 @@ async function start() {
     return;
   }
   const forced = wantsOnboarding() && !onboardingShown;
-  if (!profile || !profile.registered || forced) {
+  if (!profile || !profile.onboarded || forced) {
     onboardingShown = true;
     openOnboarding();
     return;

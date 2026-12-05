@@ -89,6 +89,11 @@ CREATE TABLE IF NOT EXISTS users (
   created_at        TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS webapp_onboarding (
+  user_id   INTEGER PRIMARY KEY,
+  done_at   TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   started_at TEXT, finished_at TEXT,
@@ -417,6 +422,19 @@ class DB:
             "SELECT key FROM vacancies WHERE first_seen_at >= ?", (since,)
         ).fetchall()
         return {row[0] for row in rows}
+
+    def webapp_onboarded(self, user_id: int) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM webapp_onboarding WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        return row is not None
+
+    def mark_webapp_onboarded(self, user_id: int) -> None:
+        self.conn.execute(
+            "INSERT OR IGNORE INTO webapp_onboarding (user_id, done_at) VALUES (?, ?)",
+            (user_id, _now()),
+        )
+        self.conn.commit()
 
     def has_user_settings(self, user_id: int) -> bool:
         row = self.conn.execute(

@@ -153,7 +153,9 @@ def test_auth_for_new_user_is_unregistered(tmp_path):
 
     status, body = run_api(db_path, scenario)
     assert status == 200
-    assert body["profile"] == {"user_id": USER_ID, "registered": False, "is_premium": False}
+    assert body["profile"] == {
+        "user_id": USER_ID, "registered": False, "is_premium": False, "onboarded": False,
+    }
 
 
 def test_auth_rejects_invalid_signature(tmp_path):
@@ -933,6 +935,7 @@ def test_settings_creates_profile_for_new_user(tmp_path):
     assert status == 200
     profile = body["profile"]
     assert profile["registered"] is True
+    assert profile["onboarded"] is True
     assert profile["job_types"] == ["it", "banking"]
     assert profile["min_salary"] == 50000
     assert profile["stop_groups"] == ["construction", "debt"]
