@@ -198,17 +198,23 @@ function buildCard(template, item) {
   field('description').classList.toggle('italic', !description);
 
   const link = field('link');
+  const linkTop = field('link-top');
   if (isHttps(item.url)) {
-    link.href = item.url;
-    link.addEventListener('click', (event) => {
-      const app = webApp();
-      if (app && typeof app.openLink === 'function') {
-        event.preventDefault();
-        app.openLink(item.url);
-      }
+    [link, linkTop].forEach((anchor) => {
+      anchor.href = item.url;
+      anchor.addEventListener('click', (event) => {
+        const app = webApp();
+        if (app && typeof app.openLink === 'function') {
+          event.preventDefault();
+          app.openLink(item.url);
+        }
+      });
     });
+    linkTop.hidden = !description;
+    link.hidden = !description;
   } else {
     link.hidden = true;
+    linkTop.hidden = true;
   }
 
   const toggle = card.querySelector('[data-toggle]');

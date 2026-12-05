@@ -433,3 +433,50 @@ def test_unsubscribe_disables_digest(tmp_path):
     db = DB(db_path)
     assert db.get_user_settings(777).digest_enabled is False
     db.close()
+
+
+def command_update(bot, update_id, text):
+    payload = {
+        "update_id": update_id,
+        "message": {
+            "message_id": update_id,
+            "date": int(time.time()),
+            "chat": CHAT,
+            "from": USER,
+            "text": text,
+            "entities": [{"type": "bot_command", "offset": 0, "length": text.split()[0].__len__()}],
+        },
+    }
+    return Update.model_validate(payload, context={"bot": bot})
+
+
+def test_referral_deep_link_rewards_inviter_after_onboarding(tmp_path):
+    bot = RecordingBot()
+    dispatcher, db_path = make_dispatcher(tmp_path)
+
+    async def run():
+        steps = [
+            command_update(bot, 1, "/start ref_12345"),
+            callback_update(bot, 2, "ob:go"),
+            callback_update(bot, 3, "ob:loc:all"),
+            callback_update(bot, 4, "ob:jt:it"),
+            callback_update(bot, 5, "ob:jt:done"),
+            callback_update(bot, 6, "ob:sw:sales"),
+            callback_update(bot, 7, "ob:sw:done"),
+            callback_update(bot, 8, "ob:sal:55000"),
+        ]
+        for update in steps:
+            await dispatcher.feed_update(bot, update)
+
+    asyncio.run(run())
+
+    db = DB(db_path)
+    row = db.conn.execute(
+        "SELECT referred_by, referral_rewarded FROM users WHERE user_id = ?", (777,)
+    ).fetchone()
+    inviter = db.conn.execute(
+        "SELECT premium_until FROM users WHERE user_id = ?", (12345,)
+    ).fetchone()
+    db.close()
+    assert tuple(row) == (12345, 1)
+    assert inviter is not None and inviter[0] is not None

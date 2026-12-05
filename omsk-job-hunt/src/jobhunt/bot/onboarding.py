@@ -129,6 +129,7 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
             reply_markup=main_menu_keyboard(prefs.digest_enabled, settings.webapp.url),
         )
         if reward is not None:
+            log.warning("REFERRAL: reward +%s days to %s for user %s", REFERRAL_DAYS, reward[0], user_id)
             await notify_inviter(message.bot, *reward)
         if found:
             await send_slice(message, settings, db_path, "date", 0, prefs, limit=5)
@@ -143,6 +144,10 @@ def build_onboarding_router(settings: Settings, db_path: str) -> Router:
             db.register_contact(message.from_user.id, referred_by=inviter)
         finally:
             db.close()
+        if inviter is not None:
+            log.warning("REFERRAL: user %s referred by %s", message.from_user.id, inviter)
+        elif command.args and command.args.startswith("ref_"):
+            log.warning("REFERRAL: user %s sent %r, not applied (already known)", message.from_user.id, command.args)
         if prefs is None:
             await state.set_state(Onboarding.start)
             await message.answer(WELCOME, reply_markup=onboarding_start_keyboard())
