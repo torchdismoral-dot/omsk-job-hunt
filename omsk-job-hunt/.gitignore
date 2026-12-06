@@ -10,6 +10,11 @@ keySuperJob.txt
 *.db
 *.sqlite3
 
+# локальная авторизация Telegram
+*.session
+*.session-*
+*.session.*
+
 # python
 __pycache__/
 *.pyc

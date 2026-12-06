@@ -10,6 +10,7 @@ from aiogram.types import Message
 from ..config import Settings
 from ..db import DB, persistence_warning
 from ..pipeline import refresh
+from .manual_reply import build_manual_reply_router
 from .messages import (
     NO_ACCESS_TEXT,
     REFRESH_FAILED_TEXT,
@@ -137,4 +138,5 @@ def build_admin_router(settings: Settings, db_path: str) -> Router:
             return
         await message.answer(stats_text(info))
 
+    router.include_router(build_manual_reply_router(settings, db_path))
     return router

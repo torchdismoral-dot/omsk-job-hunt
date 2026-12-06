@@ -21,6 +21,7 @@ USER_COMMANDS = (
 ADMIN_COMMANDS = (
     ("refresh", "собрать вакансии сейчас"),
     ("stats", "статистика базы"),
+    ("reply", "подготовить и отметить ручной отклик"),
 )
 
 
@@ -46,11 +47,18 @@ def build_help_router(settings: Settings) -> Router:
 
     @router.message(Command("help"))
     async def help_command(message: Message) -> None:
-        await message.answer(help_text(is_admin(message.from_user.id)))
+        private_admin = (
+            message.chat.type == "private"
+            and message.from_user is not None
+            and is_admin(message.from_user.id)
+        )
+        await message.answer(help_text(private_admin))
 
     @router.callback_query(F.data == "help")
     async def help_button(callback: CallbackQuery) -> None:
         await callback.answer()
-        await callback.message.answer(help_text(is_admin(callback.from_user.id)))
+        if callback.message:
+            private_admin = callback.message.chat.type == "private" and is_admin(callback.from_user.id)
+            await callback.message.answer(help_text(private_admin))
 
     return router

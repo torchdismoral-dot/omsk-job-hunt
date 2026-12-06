@@ -36,6 +36,7 @@ from .digest import send_digests
 from .handlers import build_router
 from .help import commands_for
 from .keyboards import SHUTTER_BUTTON_TEXT
+from .manual_reply import REPLY_PROMPT
 from .storage import SQLiteStorage
 
 RETRY_SECONDS = 15.0
@@ -95,6 +96,11 @@ def next_digest_at(
 def describe_update(update: Update) -> str:
     if update.message is not None:
         message = update.message
+        command = (message.text or "").split(maxsplit=1)
+        if (command and command[0].split("@", 1)[0] == "/reply") or (
+            message.reply_to_message and message.reply_to_message.text == REPLY_PROMPT
+        ):
+            return f"message chat={message.chat.id} manual reply input (redacted)"
         return f"message chat={message.chat.id} text={message.text!r}"
     if update.callback_query is not None:
         query = update.callback_query

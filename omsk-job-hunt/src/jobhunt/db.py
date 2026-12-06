@@ -6,6 +6,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from .normalize import Vacancy
 
@@ -54,6 +55,14 @@ CREATE TABLE IF NOT EXISTS sent_vacancies (
   PRIMARY KEY (user_id, vacancy_id)
 );
 
+CREATE TABLE IF NOT EXISTS manual_replies (
+  admin_id INTEGER NOT NULL,
+  omsk_day TEXT NOT NULL,
+  target   TEXT NOT NULL,
+  PRIMARY KEY (admin_id, target)
+);
+CREATE INDEX IF NOT EXISTS manual_replies_daily ON manual_replies (admin_id, omsk_day);
+
 CREATE TABLE IF NOT EXISTS user_settings (
   user_id        INTEGER PRIMARY KEY,
   city           TEXT,
@@ -101,6 +110,13 @@ CREATE TABLE IF NOT EXISTS runs (
   fetched INTEGER, fresh INTEGER, error TEXT
 );
 """
+
+OMSK_TZ = ZoneInfo("Asia/Omsk")
+
+
+def _omsk_day(now: datetime | None = None) -> str:
+    return (now or datetime.now(OMSK_TZ)).astimezone(OMSK_TZ).date().isoformat()
+
 
 FIELDS = (
     "key", "source", "source_id", "title", "company", "salary_from", "salary_to",
@@ -316,6 +332,25 @@ class DB:
             [(user_id, key, now) for key in keys],
         )
         self.conn.commit()
+
+    def count_manual_replies(self, admin_id: int, *, now: datetime | None = None) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) FROM manual_replies WHERE admin_id = ? AND omsk_day = ?",
+            (admin_id, _omsk_day(now)),
+        ).fetchone()
+        return row[0]
+
+    def mark_manual_reply_sent(
+        self, admin_id: int, target: str, *, now: datetime | None = None
+    ) -> tuple[bool, int]:
+        """Record an admin-confirmed, normalized target; return (new, daily count)."""
+        now = now or datetime.now(OMSK_TZ)
+        with self.conn:
+            inserted = self.conn.execute(
+                "INSERT OR IGNORE INTO manual_replies (admin_id, omsk_day, target) VALUES (?, ?, ?)",
+                (admin_id, _omsk_day(now), target),
+            ).rowcount == 1
+            return inserted, self.count_manual_replies(admin_id, now=now)
 
     def set_digest_enabled(self, user_id: int, enabled: bool) -> None:
         self.conn.execute(

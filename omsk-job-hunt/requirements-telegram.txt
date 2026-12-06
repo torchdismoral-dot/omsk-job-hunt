@@ -1,0 +1,2 @@
+# Optional local Telegram reader; not needed by the bot or server.
+Telethon==1.46.0
