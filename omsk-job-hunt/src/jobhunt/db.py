@@ -99,6 +99,14 @@ CREATE TABLE IF NOT EXISTS users (
   created_at        TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS premium_payments (
+  transaction_id TEXT PRIMARY KEY,
+  user_id        INTEGER NOT NULL,
+  amount         INTEGER NOT NULL,
+  created_at     TEXT NOT NULL,
+  granted_at     TEXT
+);
+
 CREATE TABLE IF NOT EXISTS webapp_onboarding (
   user_id   INTEGER PRIMARY KEY,
   done_at   TEXT NOT NULL
@@ -457,6 +465,41 @@ class DB:
         self.conn.execute("UPDATE users SET referral_rewarded = 1 WHERE user_id = ?", (user_id,))
         self.conn.commit()
         return inviter, until
+
+    def create_premium_payment(self, transaction_id: str, user_id: int, amount: int) -> None:
+        self.conn.execute(
+            "INSERT INTO premium_payments (transaction_id, user_id, amount, created_at) VALUES (?, ?, ?, ?)",
+            (transaction_id, user_id, amount, _now()),
+        )
+        self.conn.commit()
+
+    def grant_premium_payment(
+        self, transaction_id: str, days: int, now: datetime | None = None
+    ) -> tuple[int, datetime] | None:
+        """Продлевает Premium по подтверждённому платежу один раз.
+
+        Возвращает (user_id, новый срок) или None, если платёж неизвестен или уже выдан.
+        """
+        now = now or datetime.now(timezone.utc)
+        claimed = self.conn.execute(
+            "UPDATE premium_payments SET granted_at = ? WHERE transaction_id = ? AND granted_at IS NULL",
+            (now.isoformat(timespec="seconds"), transaction_id),
+        )
+        if claimed.rowcount == 0:
+            self.conn.rollback()
+            return None
+        user_id = self.conn.execute(
+            "SELECT user_id FROM premium_payments WHERE transaction_id = ?", (transaction_id,)
+        ).fetchone()[0]
+        base = self.active_premium_until(user_id, now) or now
+        until = base + timedelta(days=days)
+        self.conn.execute(
+            """INSERT INTO users (user_id, premium_until, created_at) VALUES (?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET premium_until = excluded.premium_until""",
+            (user_id, until.isoformat(timespec="seconds"), _now()),
+        )
+        self.conn.commit()
+        return user_id, until
 
     def referral_count(self, user_id: int) -> int:
         """Сколько приглашённых прошли настройку и принесли награду."""

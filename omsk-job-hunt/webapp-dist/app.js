@@ -6,7 +6,7 @@ const LETTER_TIMEOUT_MS = 40000;
 const STATES = ['loading', 'error', 'feed', 'profile', 'analytics', 'no-bot'];
 const BOT_LINK = 'https://t.me/omwork_bot';
 const PREMIUM_PRICE = 'Купить за 100 ₽';
-const PAYMENT_SOON = 'Оплата скоро появится';
+const PAYMENT_ERROR = 'Не удалось открыть оплату. Попробуй ещё раз.';
 const TOAST_MS = 2200;
 const salaryLabel = (value) => `от ${value / 1000} тыс`;
 const EMPTY_DESCRIPTION = 'Описание скрыто работодателем. Нажмите, чтобы открыть на hh.ru';
@@ -457,6 +457,21 @@ function closePremiumModal() {
   $('app-shell').inert = false;
   if (premiumOpener?.isConnected) premiumOpener.focus({ preventScroll: true });
   premiumOpener = null;
+}
+
+async function buyPremium(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const data = await call('/api/premium/checkout', {});
+    const app = webApp();
+    if (app && typeof app.openLink === 'function') app.openLink(data.url);
+    else window.open(data.url, '_blank', 'noopener');
+  } catch (error) {
+    showToast(error instanceof ApiError && error.status === 503 ? 'Оплата пока не подключена' : PAYMENT_ERROR);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function premiumDenied(error) {
@@ -1040,13 +1055,13 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('[data-goto-profile]').forEach((button) => {
     button.addEventListener('click', () => switchTab('profile'));
   });
-  $('premium-buy').addEventListener('click', () => showToast(PAYMENT_SOON));
+  $('premium-buy').addEventListener('click', buyPremium);
   $('referral-share').addEventListener('click', shareReferral);
   document.querySelectorAll('.theme-option').forEach((button) => {
     button.addEventListener('click', () => setTheme(button.dataset.theme));
   });
   $('modal-close').addEventListener('click', closePremiumModal);
-  $('modal-pay').addEventListener('click', () => showToast(PAYMENT_SOON));
+  $('modal-pay').addEventListener('click', buyPremium);
   $('premium-modal').addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closePremiumModal();
   });

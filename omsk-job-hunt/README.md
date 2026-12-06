@@ -147,6 +147,12 @@ powershell -ExecutionPolicy Bypass -File scripts\phone\status.ps1         # ди
 | `TELEGRAM_POLL_DELAY` | `0`  | пауза в секундах между опросами `getUpdates`: держит частоту запросов в лимите прокси |
 | `WEBAPP_URL`      | —             | публичный HTTPS-адрес Mini App (шторка настроек), берётся из вкладки «Домены» |
 | `WEBAPP_PORT`     | `80`          | порт HTTP-сервера шторки; локально удобнее `8080` |
+| `PLATEGA_MERCHANT_ID` | —         | ID мерчанта Platega; без него оплата Premium отвечает 503 |
+| `PLATEGA_SECRET`  | —             | секрет Platega (заголовок `X-Secret`); хранить только в переменных хостинга |
+
+Callback Platega: `POST <WEBAPP_URL>/api/platega/callback` (заголовки `X-MerchantId` и
+`X-Secret`). Укажи этот адрес в личном кабинете Platega. Premium выдаётся на 30 дней только
+после подтверждённого статуса `CONFIRMED`; повтор callback не продлевает подписку.
 
 Логи по умолчанию идут в **stdout** (их забирает платформа) и дублируются в `bot.log`,
 если файл удаётся открыть.

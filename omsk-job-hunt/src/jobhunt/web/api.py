@@ -26,7 +26,7 @@ from ..config import Settings
 from ..db import DB, UserSettings, has_premium
 from ..filters import SPHERES, matches_user
 from ..ranker import rank
-from . import cover_letter, summary
+from . import cover_letter, premium as platega, summary
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +39,8 @@ REFERRALS_PATH = f"{API_PREFIX}/referrals"
 FAVORITE_PATH = f"{API_PREFIX}/favorites/{{vacancy_id}}"
 COVER_LETTER_PATH = f"{API_PREFIX}/generate_cover_letter"
 SALARY_ANALYTICS_PATH = f"{API_PREFIX}/analytics/salaries"
+PREMIUM_CHECKOUT_PATH = f"{API_PREFIX}/premium/checkout"
+PLATEGA_CALLBACK_PATH = f"{API_PREFIX}/platega/callback"
 SETTINGS_PATH = f"{API_PREFIX}/settings"
 AUTH_HEADER_PREFIX = "tma "
 # initData старше суток не принимаем: подпись вечная, а сессия шторки — нет.
@@ -492,6 +494,66 @@ async def salary_analytics(request: web.Request) -> web.Response:
     return _json({"currency": "RUB", "total_count": sum(row["count"] for row in rows), "items": rows})
 
 
+async def premium_checkout(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    creds = platega.credentials()
+    username = request.app[BOT_USERNAME_KEY]
+    if creds is None or not username:
+        return _error(503, "оплата пока не настроена")
+    return_url = f"https://t.me/{username}"
+    try:
+        transaction_id, url = await platega.create_transaction(creds, return_url)
+    except platega.PlategaError as error:
+        log.warning("Platega не создала платёж для %s: %s", user_id, error)
+        return _error(502, "платёжный сервис не ответил, попробуй позже")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        db.create_premium_payment(transaction_id, user_id, platega.PREMIUM_PRICE_RUB)
+    finally:
+        db.close()
+    return _json({"ok": True, "url": url})
+
+
+async def platega_callback(request: web.Request) -> web.Response:
+    creds = platega.credentials()
+    if creds is None or not platega.callback_authorized(creds, request.headers):
+        return _error(403, "неверные учётные данные")
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "тело должно быть JSON")
+    transaction_id = body.get("id") if isinstance(body, dict) else None
+    if not isinstance(transaction_id, str) or not transaction_id:
+        return _error(400, "нужен id транзакции")
+    try:
+        status = await platega.transaction_status(creds, transaction_id)
+    except platega.PlategaError as error:
+        log.warning("Platega не отдала статус %s: %s", transaction_id, error)
+        return _error(502, "статус не получен")
+    if status != platega.CONFIRMED_STATUS:
+        return _json({"ok": True, "granted": False})
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        granted = db.grant_premium_payment(transaction_id, platega.PREMIUM_DAYS)
+    finally:
+        db.close()
+    if granted is None:
+        return _json({"ok": True, "granted": False})
+    user_id, until = granted
+    bot = request.app.get(BOT_KEY)
+    if bot is not None:
+        try:
+            await bot.send_message(
+                user_id,
+                f"Premium активен до {until:%d.%m.%Y}. Спасибо за поддержку проекта!",
+            )
+        except Exception as error:  # чат недоступен — Premium уже выдан
+            log.info("не отправил подтверждение Premium %s: %s", user_id, error)
+    return _json({"ok": True, "granted": True})
+
+
 async def add_favorite(request: web.Request) -> web.Response:
     return await _change_favorite(request, add=True)
 
@@ -544,6 +606,8 @@ def register(
     application.router.add_post(COVER_LETTER_PATH, premium_only(generate_cover_letter))
     application.router.add_post(SUMMARY_PATH, premium_only(vacancy_summary))
     application.router.add_get(SALARY_ANALYTICS_PATH, premium_only(salary_analytics))
+    application.router.add_post(PREMIUM_CHECKOUT_PATH, premium_checkout)
+    application.router.add_post(PLATEGA_CALLBACK_PATH, platega_callback)
     application.router.add_post(FAVORITE_PATH, add_favorite)
     application.router.add_delete(FAVORITE_PATH, remove_favorite)
     application.router.add_route("OPTIONS", f"{API_PREFIX}/{{tail:.*}}", preflight)
