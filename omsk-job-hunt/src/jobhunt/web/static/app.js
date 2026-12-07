@@ -3,6 +3,7 @@
 const API_BASE = 'https://omwork-moralcode.msk1.amvera.tech';
 const REQUEST_TIMEOUT_MS = 15000;
 const LETTER_TIMEOUT_MS = 40000;
+const MONITOR_PATH = '/api/admin/monitor';
 const STATES = ['loading', 'error', 'feed', 'profile', 'analytics', 'monitor', 'no-bot'];
 const BOT_LINK = 'https://t.me/omwork_bot';
 const PREMIUM_PRICE = 'Купить за 100 ₽';
@@ -739,7 +740,6 @@ function bindLetter(item, card, collapse) {
   });
 }
 
-const MONITOR_PATH = '/api/admin/monitor';
 const MONITOR_TIMEOUT_MS = 35000;
 const MONITOR_HANDLE = /^[a-z][a-z0-9_]{0,31}$/i;
 const MONITOR_POST = /^https:\/\/t\.me\/([a-z][a-z0-9_]{0,31})\/([1-9][0-9]{0,9})(?:\?comment=([1-9][0-9]{0,9}))?$/i;
@@ -927,6 +927,11 @@ function renderMonitorSources(data) {
 async function loadMonitor() {
   const session = monitor;
   if (!session || session.loading) return;
+  if (monitorWriting) {
+    if (!session.data) $('monitor-status-note').textContent = 'Ждём завершения изменения источника…';
+    syncMonitorControls();
+    return;
+  }
   if (navigator.onLine === false) {
     $('monitor-status-note').textContent = session.data ? 'Статус не обновлён.' : 'Статус пока недоступен.';
     $('monitor-sources-note').textContent = session.data ? 'Список не обновлён.' : 'Список пока недоступен.';
