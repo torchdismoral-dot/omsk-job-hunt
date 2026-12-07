@@ -1,6 +1,251 @@
-from jobhunt.db import DB, UserSettings, persistence_warning
 import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from jobhunt.db import DB, UserSettings, init_db, persistence_warning
 from jobhunt.normalize import Vacancy
+
+
+def test_init_db_creates_employer_tables():
+    with closing(sqlite3.connect(":memory:")) as conn:
+        init_db(conn)
+        tables = {
+            name
+            for (name,) in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        assert {"employers", "categories", "employer_vacancies"} <= tables
+        assert conn.execute("PRAGMA foreign_keys").fetchone() == (1,)
+
+
+def test_init_db_seeds_categories_without_duplicates(tmp_path):
+    path = tmp_path / "categories.db"
+    query = "SELECT id, slug, name FROM categories ORDER BY slug"
+    with closing(sqlite3.connect(path)) as conn:
+        init_db(conn)
+        initial = conn.execute(query).fetchall()
+
+    assert [(slug, name) for _, slug, name in initial] == [
+        ("courier", "Курьер"),
+        ("office", "Офис"),
+        ("one-time", "Разовые задачи"),
+        ("part-time", "Подработка"),
+        ("remote", "Удалёнка"),
+    ]
+
+    # Новое соединение проверяет и сохранение категорий, и повторный запуск.
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute(query).fetchall() == initial
+        init_db(conn)
+        assert conn.execute(query).fetchall() == initial
+
+
+def test_db_startup_preserves_legacy_vacancy(tmp_path):
+    path = tmp_path / "legacy.db"
+    vacancy = (
+        "superjob:42", "superjob", "42", "Курьер",
+        "https://example.org/jobs/42", "2026-12-01T09:00:00+00:00",
+        "2026-12-02T09:00:00+00:00",
+    )
+
+    # Создаём старую таблицу напрямую, без init_db и таблиц работодателей.
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            """CREATE TABLE vacancies (
+                key TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                url TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute("INSERT INTO vacancies VALUES (?, ?, ?, ?, ?, ?, ?)", vacancy)
+
+    # Штатный запуск выполняет init_db и прежние миграции.
+    with closing(DB(path)) as db:
+        rows = db.conn.execute(
+            """SELECT key, source, source_id, title, url, first_seen_at, last_seen_at
+               FROM vacancies"""
+        )
+        assert [tuple(row) for row in rows] == [vacancy]
+        assert db.conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0] == 5
+        assert db.conn.execute("SELECT * FROM employer_vacancies").fetchall() == []
+
+
+def _create_legacy_employer_schema(conn):
+    conn.executescript(
+        """
+        CREATE TABLE employers (
+          id INTEGER PRIMARY KEY, telegram_id INTEGER NOT NULL UNIQUE,
+          username TEXT, company_name TEXT, contact_phone TEXT,
+          is_premium INTEGER NOT NULL DEFAULT 0 CHECK (is_premium IN (0, 1)),
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE categories (
+          id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL
+        );
+        CREATE TABLE employer_vacancies (
+          id INTEGER PRIMARY KEY,
+          employer_id INTEGER NOT NULL REFERENCES employers (id),
+          category_id INTEGER NOT NULL REFERENCES categories (id),
+          title TEXT NOT NULL, description TEXT NOT NULL, salary TEXT NOT NULL,
+          contact_info TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archive')),
+          is_boosted INTEGER NOT NULL DEFAULT 0 CHECK (is_boosted IN (0, 1)),
+          created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+        );
+        CREATE INDEX employer_vacancies_by_employer ON employer_vacancies (employer_id);
+        CREATE INDEX employer_vacancies_by_category
+          ON employer_vacancies (category_id, status, expires_at);
+        CREATE INDEX legacy_boosted ON employer_vacancies (expires_at) WHERE is_boosted = 1;
+
+        INSERT INTO employers VALUES (15, 100, 'owner', 'ООО', '+7000', 1, '2026-12-01');
+        INSERT INTO categories VALUES (25, 'office', 'Мой офис');
+        INSERT INTO employer_vacancies VALUES
+          (35, 15, 25, 'A', 'Desc A', '100', '@a', 'active', 1, '2026-12-01', '2026-12-08'),
+          (45, 15, 25, 'B', 'Desc B', '200', '@b', 'archive', 0, '2026-12-02', '2026-12-09');
+        """
+    )
+
+
+def test_init_db_migrates_legacy_employer_vacancies(tmp_path):
+    path = tmp_path / "legacy-employers.db"
+    vacancies = "SELECT * FROM employer_vacancies ORDER BY id"
+    indexes = """SELECT name, sql FROM sqlite_master
+                 WHERE type = 'index' AND tbl_name = 'employer_vacancies' ORDER BY name"""
+    foreign_keys = "PRAGMA foreign_key_list(employer_vacancies)"
+    insert = """INSERT INTO employer_vacancies
+                  (employer_id, category_id, title, description, salary, contact_info,
+                   created_at, expires_at)
+                VALUES (?, ?, 'C', 'Desc C', '300', '@c', '2026-12-03', '2026-12-10')"""
+    with closing(sqlite3.connect(path)) as conn:
+        _create_legacy_employer_schema(conn)
+        original_rows = conn.execute(vacancies).fetchall()
+        original_indexes = conn.execute(indexes).fetchall()
+        original_fks = conn.execute(foreign_keys).fetchall()
+        original_employer = conn.execute("SELECT * FROM employers").fetchone()
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+            conn.execute("UPDATE employer_vacancies SET status = 'pending' WHERE id = 35")
+
+    with closing(sqlite3.connect(path)) as conn:
+        init_db(conn)
+        assert conn.execute(vacancies).fetchall() == original_rows
+        assert conn.execute(indexes).fetchall() == original_indexes
+        assert conn.execute(foreign_keys).fetchall() == original_fks
+        assert conn.execute("SELECT * FROM employers").fetchone() == original_employer
+        assert conn.execute("SELECT id, name FROM categories WHERE slug = 'office'").fetchone() == (
+            25, "Мой офис",
+        )
+        assert conn.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+        for ids in ((999, 25), (15, 999)):
+            with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
+                conn.execute(insert, ids)
+        with conn:
+            new_id = conn.execute(insert, (15, 25)).lastrowid
+            status = "SELECT status FROM employer_vacancies WHERE id = ?"
+            assert conn.execute(status, (new_id,)).fetchone() == ("active",)
+            conn.execute("UPDATE employer_vacancies SET status = 'pending' WHERE id = ?", (new_id,))
+            with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+                conn.execute("UPDATE employer_vacancies SET status = 'unknown' WHERE id = ?", (new_id,))
+            with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+                conn.execute("UPDATE employer_vacancies SET is_boosted = 2 WHERE id = ?", (new_id,))
+        migrated_rows = conn.execute(vacancies).fetchall()
+        schema_version = conn.execute("PRAGMA schema_version").fetchone()
+
+    with closing(sqlite3.connect(path)) as conn:
+        init_db(conn)
+        assert conn.execute("PRAGMA schema_version").fetchone() == schema_version
+        assert conn.execute(vacancies).fetchall() == migrated_rows
+        assert conn.execute(status, (new_id,)).fetchone() == ("pending",)
+        assert conn.execute(indexes).fetchall() == original_indexes
+
+
+def test_init_db_rolls_back_failed_employer_vacancy_rebuild():
+    with closing(sqlite3.connect(":memory:")) as conn:
+        _create_legacy_employer_schema(conn)
+        schema = "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+        original_schema = conn.execute(schema).fetchall()
+        original_rows = conn.execute("SELECT * FROM employer_vacancies ORDER BY id").fetchall()
+
+        # Fail the rename after the old table has been dropped.
+        def deny_rename(action, *_):
+            return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_ALTER_TABLE else sqlite3.SQLITE_OK
+
+        conn.set_authorizer(deny_rename)
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            init_db(conn)
+        conn.set_authorizer(None)
+        assert conn.execute(schema).fetchall() == original_schema
+        assert conn.execute("SELECT * FROM employer_vacancies ORDER BY id").fetchall() == original_rows
+        assert conn.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        assert not conn.in_transaction
+
+
+def test_upsert_employer_keeps_id_and_existing_metadata(tmp_path):
+    path = tmp_path / "employers.db"
+    with closing(DB(path)) as db:
+        employer_id = db.upsert_employer(100, None, "Старая компания")
+        assert isinstance(employer_id, int)
+        assert db.upsert_employer(101, "other", "Другая") != employer_id
+        with db.conn:
+            db.conn.execute(
+                """UPDATE employers SET is_premium = 1, contact_phone = '+7000',
+                     created_at = '2026-12-01' WHERE id = ?""",
+                (employer_id,),
+            )
+        assert db.upsert_employer(100, "owner", "Новая компания") == employer_id
+
+    with closing(DB(path)) as db:
+        rows = db.conn.execute(
+            """SELECT id, username, company_name, is_premium, contact_phone, created_at
+               FROM employers WHERE telegram_id = 100"""
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [
+            (employer_id, "owner", "Новая компания", 1, "+7000", "2026-12-01"),
+        ]
+
+
+def test_list_categories_and_submit_employer_vacancy(tmp_path):
+    path = tmp_path / "submissions.db"
+    with closing(DB(path)) as db:
+        categories = db.list_categories()
+        assert len(categories) == 5
+        assert all(isinstance(row, sqlite3.Row) and row.keys() == ["id", "name", "slug"]
+                   for row in categories)
+        category = next(row for row in categories if row["slug"] == "courier")
+        assert category["name"] == "Курьер"
+        fields = dict(
+            employer_id=db.upsert_employer(100, "owner", "ООО"),
+            category_id=category["id"],
+            title="Курьер",
+            salary="50 000 ₽",
+            description="Доставка",
+            contact_info="@owner",
+        )
+        earliest = datetime.now(timezone.utc).replace(microsecond=0)
+        vacancy_id = db.submit_employer_vacancy(**fields)
+        latest = datetime.now(timezone.utc).replace(microsecond=0)
+        assert isinstance(vacancy_id, int)
+        assert db.all() == []
+
+    with closing(DB(path)) as db:
+        row = db.conn.execute("SELECT * FROM employer_vacancies WHERE id = ?", (vacancy_id,)).fetchone()
+        assert {key: row[key] for key in fields} == fields
+        assert row["status"] == "pending"
+        assert row["is_boosted"] == 0
+        created_at = datetime.fromisoformat(row["created_at"])
+        expires_at = datetime.fromisoformat(row["expires_at"])
+        assert created_at.utcoffset() == expires_at.utcoffset() == timedelta(0)
+        assert earliest <= created_at <= latest
+        assert expires_at - created_at == timedelta(days=7)
 
 
 def test_file_db_uses_wal_and_busy_timeout(tmp_path):

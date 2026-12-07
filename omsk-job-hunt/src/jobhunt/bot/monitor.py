@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
 from aiogram.types import LinkPreviewOptions, Message
 
@@ -152,8 +153,9 @@ def _client():
 
 
 class MonitorService:
-    def __init__(self, db_path: str):
+    def __init__(self, db_path: str, bot: Bot | None = None):
         self.db_path = db_path
+        self.bot = bot
         self.reader: MonitorReader | None = None
         self.lock = asyncio.Lock()
         self.pause_until = 0.0
@@ -246,8 +248,42 @@ class MonitorService:
         entries = [entry for entry in await self._read(history) if entry.link and _matches(entry.text)][:5]
         return [RecentItem(_excerpt_text(entry.text, 350), entry.link) for entry in entries]
 
+    @staticmethod
+    def _outcome_message(outcome: str, label: str) -> str:
+        return {
+            "added": f"Мониторинг включён: {label}. Старые сообщения не вызовут уведомлений.",
+            "exists": "Этот источник уже включён. Курсор не сброшен.",
+            "full": f"Достигнут лимит источников ({MAX_SOURCES}). Сначала отключи один из них.",
+        }[outcome]
+
+    async def _add_group(self, source: Source) -> SourceChange:
+        if self.bot is None:
+            raise MonitorUnavailable("Бот не подключён к мониторингу.")
+        try:
+            chat = await self.bot.get_chat(source.label)
+            member = await self.bot.get_chat_member(chat.id, self.bot.id)
+        except TelegramBadRequest:
+            raise MonitorInputError(
+                "Не нашёл публичную группу. Добавь @omwork_bot в группу и повтори."
+            ) from None
+        if chat.type not in {"group", "supergroup"}:
+            raise MonitorInputError("Бот читает только группы, не каналы.")
+        if member.status not in {"member", "administrator"}:
+            raise MonitorInputError("Бот не состоит в этой группе. Добавь @omwork_bot и повтори.")
+        if not (await self.bot.get_me()).can_read_all_group_messages:
+            raise MonitorInputError(
+                "В BotFather выключи Privacy Mode: /setprivacy → Disable. "
+                "Потом удали бота из группы и добавь заново."
+            )
+        outcome = await self.db("monitor_add", source.label, chat.id, None, 0, MAX_SOURCES)
+        return SourceChange(outcome, self._outcome_message(outcome, source.label))
+
     async def add(self, value: str) -> SourceChange:
         source = self._source(value)
+        if source.post_id is None:
+            return await self._add_group(source)
+        if self.reader is None:
+            raise MonitorUnavailable(self.state)
 
         async def snapshot(reader: MonitorReader) -> str:
             target = await self._resolve(reader, source)
@@ -257,12 +293,7 @@ class MonitorService:
                                  cursor, MAX_SOURCES)
 
         outcome = await self._read(snapshot)
-        message = {
-            "added": f"Мониторинг включён: {source.label}. Старые сообщения не вызовут уведомлений.",
-            "exists": "Этот источник уже включён. Курсор не сброшен.",
-            "full": f"Достигнут лимит источников ({MAX_SOURCES}). Сначала отключи один из них.",
-        }[outcome]
-        return SourceChange(outcome, message)
+        return SourceChange(outcome, self._outcome_message(outcome, source.label))
 
     async def remove(self, value: str) -> SourceChange:
         source = self._source(value)
@@ -303,10 +334,38 @@ class MonitorService:
             return str(exc)
         return HELP
 
+    async def _deliver(self, bot: Bot, admin_id: int, excerpt: str) -> None:
+        try:
+            async with asyncio.timeout(15):
+                await bot.send_message(admin_id, "Новое совпадение\n" + excerpt,
+                                       parse_mode=None, link_preview_options=NO_PREVIEW)
+        except Exception as exc:
+            self.delivery_state = "Была ошибка доставки. Повтора не будет; проверь /monitor recent."
+            log.warning("Ошибка доставки мониторинга: %s", type(exc).__name__)
+        else:
+            if not self.delivery_state.startswith("Была ошибка"):
+                self.delivery_state = "Уведомления отправляются."
+
+    async def group_message(self, message: Message, admin_id: int) -> None:
+        if self.bot is None or not message.text:
+            return
+        rows = await self.db("monitor_sources")
+        row = next((r for r in rows if r["post_id"] is None and r["peer_id"] == message.chat.id), None)
+        if row is None:
+            return
+        claimed = await self.db("monitor_advance", row["activation_id"], row["peer_id"],
+                                message.message_id, _matches(message.text))
+        if not claimed or not await self.db("monitor_active", row["activation_id"]):
+            return
+        link = f"https://t.me/{row['label'].removeprefix('@')}/{message.message_id}"
+        await self._deliver(self.bot, admin_id, f"{link}\n{_excerpt_text(message.text, 700)}")
+
     async def poll_once(self, bot: Bot, admin_id: int) -> None:
         failures = 0
         rows = await self.db("monitor_sources")
         for row in rows:
+            if row["post_id"] is None:
+                continue
             if self._pause_message():
                 break
 
@@ -327,16 +386,7 @@ class MonitorService:
                                         entry.id, bool(entry.link) and _matches(entry.text))
                 if not claimed or not await self.db("monitor_active", row["activation_id"]):
                     continue
-                try:
-                    async with asyncio.timeout(15):
-                        await bot.send_message(admin_id, "Новое совпадение\n" + _excerpt(entry, 700),
-                                               parse_mode=None, link_preview_options=NO_PREVIEW)
-                except Exception as exc:
-                    self.delivery_state = "Была ошибка доставки. Повтора не будет; проверь /monitor recent."
-                    log.warning("Ошибка доставки мониторинга: %s", type(exc).__name__)
-                else:
-                    if not self.delivery_state.startswith("Была ошибка"):
-                        self.delivery_state = "Уведомления отправляются."
+                await self._deliver(bot, admin_id, _excerpt(entry, 700))
         self.read_error = f"Не удалось прочитать источников: {failures}." if failures else ""
         if not failures and not self._pause_message():
             self.last_poll = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
@@ -392,5 +442,21 @@ def build_monitor_router(settings: Settings, service: MonitorService) -> Router:
             log.warning("Ошибка команды мониторинга: %s", type(exc).__name__)
             answer = "Не удалось выполнить команду. Проверь публичность источника и /monitor status."
         await message.answer(answer, parse_mode=None, link_preview_options=NO_PREVIEW)
+
+    return router
+
+
+def build_monitor_group_router(settings: Settings, service: MonitorService) -> Router:
+    router = Router()
+    router.message.filter(F.chat.type.in_({"group", "supergroup"}), F.text)
+
+    @router.message()
+    async def group_message(message: Message) -> None:
+        if settings.admin_id is None:
+            return
+        try:
+            await service.group_message(message, settings.admin_id)
+        except Exception as exc:
+            log.warning("Ошибка сообщения группы мониторинга: %s", type(exc).__name__)
 
     return router

@@ -13,6 +13,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import TelegramNetworkError
+from aiogram.fsm.storage.memory import SimpleEventIsolation
 from aiogram.methods import GetUpdates
 from aiogram.types import (
     BotCommandScopeChat,
@@ -33,6 +34,7 @@ from ..db import DB, persistence_warning
 from ..pipeline import refresh
 from ..web.server import ApiDeps, start_webapp, stop_webapp
 from .digest import send_digests
+from .employer import EmployerVacancy
 from .handlers import build_router
 from .help import commands_for
 from .keyboards import SHUTTER_BUTTON_TEXT
@@ -113,7 +115,17 @@ def describe_update(update: Update) -> str:
 
 class LogUpdates(BaseMiddleware):
     async def __call__(self, handler, event: Update, data):
-        log.info("входящее: %s", describe_update(event))
+        message = event.message
+        # FSM middleware заполняет raw_state до логирования обновления.
+        if (
+            message is not None
+            and message.chat.type == "private"
+            and data.get("raw_state") in EmployerVacancy.__all_states_names__
+        ):
+            description = f"message chat={message.chat.id} employer input (redacted)"
+        else:
+            description = describe_update(event)
+        log.info("входящее: %s", description)
         return await handler(event, data)
 
 
@@ -331,14 +343,16 @@ async def main() -> None:
         raise SystemExit("BOT_TOKEN не задан: положи его в .env")
     bot = build_bot(token, settings)
     fsm_path = os.environ.get("JOBHUNT_FSM_DB", "fsm.db")
-    dispatcher = Dispatcher(storage=SQLiteStorage(fsm_path))
+    dispatcher = Dispatcher(
+        storage=SQLiteStorage(fsm_path), events_isolation=SimpleEventIsolation(),
+    )
     dispatcher.update.outer_middleware(LogUpdates())
     db_path = os.environ.get("JOBHUNT_DB", "jobhunt.db")
     log.info("база вакансий: %s", db_path)
     warning = persistence_warning(db_path)
     if warning:
         log.warning(warning)
-    monitor_service = MonitorService(db_path)
+    monitor_service = MonitorService(db_path, bot)
     dispatcher.include_router(build_router(settings, db_path, monitor_service=monitor_service))
 
     scheduler = AsyncIOScheduler(timezone=BOT_TZ)

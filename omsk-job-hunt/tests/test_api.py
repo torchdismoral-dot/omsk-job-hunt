@@ -195,7 +195,13 @@ def test_admin_monitor_auth_and_profile(tmp_path):
 
 def test_admin_monitor_actions_share_chat_state(tmp_path):
     db_path = make_db(tmp_path)
-    service = MonitorService(db_path)
+    bot = SimpleNamespace(
+        id=1,
+        get_chat=AsyncMock(return_value=SimpleNamespace(id=-100123, type="supergroup")),
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+        get_me=AsyncMock(return_value=SimpleNamespace(can_read_all_group_messages=True)),
+    )
+    service = MonitorService(db_path, bot)
     service.reader = SimpleNamespace(
         search=AsyncMock(return_value=[("Работа Омск", "omsk_jobs")]),
         resolve=AsyncMock(return_value=SimpleNamespace(peer_id=123)),

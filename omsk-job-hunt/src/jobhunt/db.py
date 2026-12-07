@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -22,7 +23,24 @@ class UserSettings:
     digest_enabled: bool = True
     is_premium: bool = False
 
-SCHEMA = """
+
+_EMPLOYER_VACANCIES_DDL = """
+CREATE TABLE {target} (
+  id           INTEGER PRIMARY KEY,
+  employer_id  INTEGER NOT NULL REFERENCES employers (id),
+  category_id  INTEGER NOT NULL REFERENCES categories (id),
+  title        TEXT NOT NULL,
+  description  TEXT NOT NULL,
+  salary       TEXT NOT NULL,
+  contact_info TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('pending', 'active', 'archive')),
+  is_boosted   INTEGER NOT NULL DEFAULT 0 CHECK (is_boosted IN (0, 1)),
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT NOT NULL
+);
+"""
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS vacancies (
   key             TEXT PRIMARY KEY,
   source          TEXT NOT NULL,
@@ -131,7 +149,90 @@ CREATE TABLE IF NOT EXISTS runs (
   started_at TEXT, finished_at TEXT,
   fetched INTEGER, fresh INTEGER, error TEXT
 );
+
+CREATE TABLE IF NOT EXISTS employers (
+  id            INTEGER PRIMARY KEY,
+  telegram_id   INTEGER NOT NULL UNIQUE,
+  username      TEXT,
+  company_name  TEXT,
+  contact_phone TEXT,
+  is_premium    INTEGER NOT NULL DEFAULT 0 CHECK (is_premium IN (0, 1)),
+  created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id   INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL
+);
+
+{_EMPLOYER_VACANCIES_DDL.format(target='IF NOT EXISTS employer_vacancies')}
+
+CREATE INDEX IF NOT EXISTS employer_vacancies_by_employer
+  ON employer_vacancies (employer_id);
+
+CREATE INDEX IF NOT EXISTS employer_vacancies_by_category
+  ON employer_vacancies (category_id, status, expires_at);
 """
+
+DEFAULT_CATEGORIES = (
+    ("part-time", "Подработка"),
+    ("one-time", "Разовые задачи"),
+    ("courier", "Курьер"),
+    ("remote", "Удалёнка"),
+    ("office", "Офис"),
+)
+
+
+_LEGACY_EMPLOYER_STATUS = re.compile(
+    r"CHECK\s*\(\s*status\s+IN\s*\(\s*'active'\s*,\s*'archive'\s*\)\s*\)",
+    re.IGNORECASE,
+)
+
+
+def _migrate_employer_vacancy_status(conn: sqlite3.Connection) -> None:
+    (ddl,) = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'employer_vacancies'"
+    ).fetchone()
+    if not _LEGACY_EMPLOYER_STATUS.search(ddl):
+        return
+
+    schema_objects = conn.execute(
+        """SELECT sql FROM sqlite_master
+           WHERE tbl_name = 'employer_vacancies' AND type IN ('index', 'trigger')
+             AND sql IS NOT NULL"""
+    ).fetchall()
+    conn.execute(_EMPLOYER_VACANCIES_DDL.format(target='employer_vacancies_new'))
+    columns = (
+        "id, employer_id, category_id, title, description, salary, contact_info, "
+        "status, is_boosted, created_at, expires_at"
+    )
+    conn.execute(
+        f"INSERT INTO employer_vacancies_new ({columns}) "
+        f"SELECT {columns} FROM employer_vacancies"
+    )
+    conn.execute("DROP TABLE employer_vacancies")
+    conn.execute("ALTER TABLE employer_vacancies_new RENAME TO employer_vacancies")
+    for (sql,) in schema_objects:
+        conn.execute(sql)
+    if conn.execute("PRAGMA foreign_key_check(employer_vacancies)").fetchone() is not None:
+        raise sqlite3.IntegrityError("Invalid foreign key in employer_vacancies")
+
+
+def init_db(conn: sqlite3.Connection) -> None:
+    """Создаёт и обновляет схему, добавляет начальные категории."""
+    # Вызывается при открытии базы, до начала рабочих транзакций.
+    conn.execute("PRAGMA foreign_keys=ON")
+    with conn:
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+        _migrate_employer_vacancy_status(conn)
+        # При повторном запуске сохраняем ID и названия существующих категорий.
+        conn.executemany(
+            """INSERT INTO categories (slug, name) VALUES (?, ?)
+               ON CONFLICT (slug) DO NOTHING""",
+            DEFAULT_CATEGORIES,
+        )
+
 
 OMSK_TZ = ZoneInfo("Asia/Omsk")
 
@@ -202,7 +303,7 @@ class DB:
         # бэкап) не блокируют запись — критично для телефона-сервера.
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
-        self.conn.executescript(SCHEMA)
+        init_db(self.conn)
         self._migrate()
         self.conn.commit()
 
@@ -251,6 +352,50 @@ class DB:
         ):
             if column not in run_columns:
                 self.conn.execute(f"ALTER TABLE runs ADD COLUMN {column} {decl}")
+
+    def upsert_employer(
+        self, telegram_id: int, username: str | None, company_name: str | None
+    ) -> int:
+        with self.conn:
+            self.conn.execute(
+                """INSERT INTO employers (telegram_id, username, company_name, created_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT (telegram_id) DO UPDATE SET
+                     username = excluded.username, company_name = excluded.company_name""",
+                (telegram_id, username, company_name, _now()),
+            )
+            return self.conn.execute(
+                "SELECT id FROM employers WHERE telegram_id = ?", (telegram_id,)
+            ).fetchone()[0]
+
+    def list_categories(self) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT id, name, slug FROM categories ORDER BY id").fetchall()
+
+    def submit_employer_vacancy(
+        self,
+        *,
+        employer_id: int,
+        category_id: int,
+        title: str,
+        salary: str,
+        description: str,
+        contact_info: str,
+    ) -> int:
+        now = datetime.now(timezone.utc)
+        # Временный срок: правила публикации после модерации пока не определены.
+        expires_at = now + timedelta(days=7)
+        with self.conn:
+            cursor = self.conn.execute(
+                """INSERT INTO employer_vacancies
+                     (employer_id, category_id, title, salary, description, contact_info,
+                      status, created_at, expires_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)""",
+                (
+                    employer_id, category_id, title, salary, description, contact_info,
+                    now.isoformat(timespec="seconds"), expires_at.isoformat(timespec="seconds"),
+                ),
+            )
+            return cursor.lastrowid
 
     def upsert(self, vacancy: Vacancy) -> bool:
         """True, если вакансия встретилась впервые."""
