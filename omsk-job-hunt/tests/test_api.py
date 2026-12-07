@@ -444,6 +444,108 @@ def titles(body):
     return [item["title"] for item in body["items"]]
 
 
+def add_direct(db, title, *, contact="@omsk_jobs", created_at="2026-11-02T10:00:00+00:00", status="approved"):
+    employer_id = db.upsert_employer(111, "test_employer", "Прямой работодатель")
+    vacancy_id = db.submit_employer_vacancy(
+        employer_id=employer_id, category_id=db.list_categories()[0]["id"],
+        title=title, salary="60 000 ₽ за смену", description="Описание", contact_info=contact,
+    )
+    if status in {"approved", "expired"}:
+        assert db.approve_employer_vacancy(
+            vacancy_id, is_direct_employer=True, needs_experience=False, work_format="office",
+        )
+    elif status == "rejected":
+        assert db.reject_employer_vacancy(vacancy_id, "Тест")
+    with db.conn:
+        db.conn.execute("UPDATE employer_vacancies SET created_at = ? WHERE id = ?", (created_at, vacancy_id))
+        if status == "expired":
+            db.conn.execute("UPDATE employer_vacancies SET expires_at = ? WHERE id = ?", (created_at, vacancy_id))
+    return f"direct:{vacancy_id}"
+
+
+def test_vacancy_sources_merge_only_visible_rows_and_keep_parsed_filters(tmp_path):
+    db_path = make_db(tmp_path, vacancies=[
+        V(1, title="Программист", salary_from=100000),
+        V(3, title="Кассир", salary_from=10000),
+        V(4, title="Свежий программист", salary_from=100000),
+    ], prefs=UserSettings(user_id=USER_ID, city="Омск", job_types=("it",), min_salary=50000))
+    db = DB(db_path)
+    try:
+        direct_key = add_direct(db, "Водитель")
+        for status in ("pending", "rejected", "expired"):
+            add_direct(db, status, status=status)
+        with db.conn:
+            db.conn.execute(
+                "UPDATE vacancies SET first_seen_at = ? WHERE key = 'superjob:4'",
+                (datetime.now(timezone.utc).isoformat(timespec="seconds"),),
+            )
+    finally:
+        db.close()
+
+    expected_direct = {
+        "key": direct_key, "source": "direct", "title": "Водитель", "company": "Прямой работодатель",
+        "salary_text": "60 000 ₽ за смену", "published_at": "2026-11-02T10:00:00+00:00",
+        "contact": {"kind": "telegram", "url": "https://t.me/omsk_jobs"},
+    }
+    status, direct = fetch(db_path, "?source=direct&remote=true&min_salary=1000000")
+    assert status == 200 and direct["items"] == [expected_direct]
+    status, parsed = fetch(db_path, "?source=parsed")
+    assert status == 200 and [item["source"] for item in parsed["items"]] == ["superjob"]
+    assert titles(parsed) == ["Программист"]
+    status, merged = fetch(db_path)
+    assert status == 200 and merged["count"] == 2
+    assert merged["premium"] is False
+    assert merged["items"] == [expected_direct, *parsed["items"]]
+    assert fetch(db_path, "?min_salary=1000000")[1]["items"] == [expected_direct]
+
+
+@pytest.mark.parametrize(("contact", "expected"), [
+    ("http://omsk.hh.ru:80/vacancy/1", {"kind": "hh", "url": "https://omsk.hh.ru/vacancy/1"}),
+    ("+7 (999) 123-45-67", {"kind": "phone", "url": "tel:+79991234567"}),
+    ("javascript:alert(1)", None),
+    ("https://hh.ru.example.org/vacancy/1", None),
+    ("https://someone@hh.ru/vacancy/1", None),
+    ("https://hh.ru/vacancy/1\x7f", None),
+    ("@short!", None),
+    ("+7 (999)", None),
+])
+def test_direct_contact_only_returns_validated_link(tmp_path, contact, expected):
+    db_path = make_db(tmp_path)
+    db = DB(db_path)
+    try:
+        add_direct(db, "Водитель", contact=contact)
+    finally:
+        db.close()
+    status, body = fetch(db_path, "?source=direct")
+    assert status == 200
+    assert body["items"][0]["contact"] == expected
+
+
+def test_merged_feed_applies_one_limit_after_ordering(tmp_path):
+    db_path = make_db(tmp_path, vacancies=[V(3, source="hh", key="hh:3")])
+    db = DB(db_path)
+    try:
+        keys = [add_direct(db, f"Прямая {n}") for n in range(VACANCIES_LIMIT + 1)]
+    finally:
+        db.close()
+    status, body = fetch(db_path)
+    assert status == 200 and body["count"] == VACANCIES_LIMIT
+    assert body["items"][0]["source"] == "hh"
+    assert [item["key"] for item in body["items"]] == ["hh:3", *reversed(keys[2:])]
+
+
+def test_vacancies_rejects_bad_source_after_auth(tmp_path):
+    db_path = make_db(tmp_path)
+
+    async def scenario(client):
+        for query in ("source=hh", "source="):
+            path = f"/api/vacancies?{query}"
+            assert (await client.get(path)).status == 401
+            assert (await client.get(path, headers=auth_header())).status == 400
+
+    run_api(db_path, scenario)
+
+
 def feed_vacancies():
     return [
         V(1, title="Программист Python", salary_from=90000),

@@ -310,6 +310,83 @@ def test_pending_employer_vacancies_filter_and_limit():
         assert db.list_pending_employer_vacancies(0) == []
 
 
+def test_list_approved_employer_vacancies_excludes_other_statuses_and_expired(monkeypatch):
+    now = "2026-12-07T12:00:00+00:00"
+    future = "2026-12-07T12:00:01+00:00"
+    monkeypatch.setattr("jobhunt.db._now", lambda: now)
+    with closing(DB(":memory:")) as db:
+        cases = [
+            ("approved", future),
+            ("approved", now),
+            ("approved", "2026-12-07T11:59:59+00:00"),
+            *((status, future) for status in ("pending", "rejected", "active", "archive")),
+        ]
+        ids = [_submit_moderation_vacancy(db) for _ in cases]
+        with db.conn:
+            db.conn.executemany(
+                "UPDATE employer_vacancies SET status = ?, expires_at = ? WHERE id = ?",
+                [(status, expires_at, vacancy_id)
+                 for (status, expires_at), vacancy_id in zip(cases, ids)],
+            )
+        rows = db.list_approved_employer_vacancies(limit=10)
+        assert len(rows) == 1
+        assert isinstance(rows[0], sqlite3.Row)
+        assert rows == [db.get_employer_vacancy(ids[0])]
+        assert db.list_approved_employer_vacancies(limit=0) == []
+
+
+def test_list_approved_employer_vacancies_paginates_by_created_at_and_id(monkeypatch):
+    monkeypatch.setattr("jobhunt.db._now", lambda: "2026-12-07T12:00:00+00:00")
+    with closing(DB(":memory:")) as db:
+        newest, tied_low, tied_high, oldest = [_submit_moderation_vacancy(db) for _ in range(4)]
+        with db.conn:
+            db.conn.executemany(
+                """UPDATE employer_vacancies SET status = 'approved', created_at = ?,
+                   expires_at = '2026-12-14T12:00:00+00:00' WHERE id = ?""",
+                [
+                    ("2026-12-07T11:00:00+00:00", newest),
+                    ("2026-12-06T11:00:00+00:00", tied_low),
+                    ("2026-12-06T11:00:00+00:00", tied_high),
+                    ("2026-12-05T11:00:00+00:00", oldest),
+                ],
+            )
+        first = db.list_approved_employer_vacancies(limit=2)
+        assert [row["id"] for row in first] == [newest, tied_high]
+        second = db.list_approved_employer_vacancies(
+            limit=2, before=(first[-1]["created_at"], first[-1]["id"])
+        )
+        assert [row["id"] for row in second] == [tied_low, oldest]
+        assert db.list_approved_employer_vacancies(
+            limit=2, before=(second[-1]["created_at"], second[-1]["id"])
+        ) == []
+
+
+def test_employer_approval_resets_expiry_once_from_approval_time(monkeypatch):
+    now = datetime(2026, 12, 1, 12, 0, 0, 123456, tzinfo=timezone.utc)
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr("jobhunt.db.datetime", FrozenDatetime)
+    approval = dict(is_direct_employer=False, needs_experience=False, work_format="office")
+    with closing(DB(":memory:")) as db:
+        vacancy_id = _submit_moderation_vacancy(db)
+        pending = db.get_employer_vacancy(vacancy_id)
+        now += timedelta(days=8)
+        assert pending["expires_at"] < now.isoformat(timespec="seconds")
+        assert db.approve_employer_vacancy(vacancy_id, **approval) is True
+        approved = db.get_employer_vacancy(vacancy_id)
+        assert approved["created_at"] == pending["created_at"]
+        assert approved["expires_at"] == "2026-12-16T12:00:00+00:00"
+        assert db.list_approved_employer_vacancies(limit=1) == [approved]
+
+        now += timedelta(days=1)
+        assert db.approve_employer_vacancy(vacancy_id, **approval) is False
+        assert db.get_employer_vacancy(vacancy_id) == approved
+
+
 def test_employer_moderation_only_changes_pending_once(tmp_path):
     path = tmp_path / "moderation.db"
     approval = dict(is_direct_employer=True, needs_experience=True, work_format="hybrid")

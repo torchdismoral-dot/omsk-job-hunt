@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import logging
-import re
 import sqlite3
 from contextlib import closing
 from secrets import token_hex
-from urllib.parse import urlsplit
 
 from aiogram import F, Router
 from aiogram.filters import Command, StateFilter
@@ -14,6 +12,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from ..db import DB
+from .contacts import contact_kind
 from .moderation import notify_admin
 
 log = logging.getLogger(__name__)
@@ -23,7 +22,10 @@ TITLE_PROMPT = (
     "Кого ищете и сколько готовы платить? Например: «Менеджер по продажам, "
     "от 40 000 ₽». Можно написать должность и оплату на двух строках."
 )
-CONTACT_PROMPT = "Как с вами связаться? Пришлите ссылку на hh.ru, @username или телефон."
+CONTACT_PROMPT = (
+    "Как с вами связаться? Пришлите ссылку на hh.ru, @username или телефон. "
+    "После одобрения этот контакт увидят соискатели в /direct и в Mini App."
+)
 SUBMITTED = "Спасибо! Ваша вакансия отправлена на модерацию."
 
 
@@ -33,27 +35,6 @@ class EmployerVacancy(StatesGroup):
     title_salary = State()
     description = State()
     contact = State()
-
-
-def _valid_contact(value: str) -> bool:
-    if re.fullmatch(r"@[A-Za-z][A-Za-z0-9_]{4,31}", value):
-        return True
-    if re.fullmatch(r"\+?[0-9(][0-9() -]*[0-9]", value):
-        return 10 <= sum(char.isdigit() for char in value) <= 15
-    if any(char.isspace() or ord(char) < 32 for char in value) or "\\" in value:
-        return False
-    try:
-        url = urlsplit(value)
-        host = url.hostname or ""
-        port = url.port  # Проверяем, что порт, если указан, корректен.
-        return (
-            url.scheme in {"https", "http"}
-            and url.username is None
-            and port in {None, 80, 443}
-            and (host == "hh.ru" or host.endswith(".hh.ru"))
-        )
-    except ValueError:
-        return False
 
 
 def build_employer_router(db_path: str, admin_id: int | None = None) -> Router:
@@ -158,7 +139,7 @@ def build_employer_router(db_path: str, admin_id: int | None = None) -> Router:
     @router.message(EmployerVacancy.contact, text_input)
     async def contact(message: Message, state: FSMContext) -> None:
         value = message.text.strip()
-        if not _valid_contact(value):
+        if contact_kind(value) is None:
             await message.answer(CONTACT_PROMPT)
             return
         draft = await state.get_data()

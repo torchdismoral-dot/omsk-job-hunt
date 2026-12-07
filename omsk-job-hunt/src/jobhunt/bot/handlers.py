@@ -10,6 +10,7 @@ from ..config import Settings
 from ..db import DB
 from .admin import build_admin_router
 from .digest import send_digest
+from .direct import build_direct_router
 from .donations import build_donate_router
 from .employer import build_employer_router
 from .feed import send_slice
@@ -38,6 +39,7 @@ def build_router(
             monitor_service = MonitorService(db_path)
         router.include_router(build_monitor_router(settings, monitor_service))
     router.include_router(build_employer_router(db_path, settings.admin_id))
+    router.include_router(build_direct_router(db_path))
     router.include_router(build_onboarding_router(settings, db_path))
     router.include_router(build_webapp_router(settings, db_path))
     router.include_router(build_donate_router(settings, db_path))

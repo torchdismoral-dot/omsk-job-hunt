@@ -156,6 +156,56 @@ function isHttps(url) {
   }
 }
 
+function directContactUrl(contact) {
+  const { kind, url } = contact || {};
+  if (typeof url !== 'string' || /[\s\x00-\x1f\x7f]/u.test(url) || url.includes('\\')) return null;
+  if (kind === 'phone') return /^tel:\+?[0-9]{10,15}$/.test(url) ? url : null;
+  if (!/^https:\/\/[a-z0-9.-]+(?:[/?#]|$)/i.test(url)) return null;
+  try {
+    const parsed = new URL(url);
+    if (kind === 'hh' && /^(?:[a-z0-9-]+\.)*hh\.ru$/.test(parsed.hostname)) return parsed.href;
+    if (kind === 'telegram' && parsed.hostname === 't.me' && !parsed.search && !parsed.hash
+      && /^\/[a-z][a-z0-9_]{4,31}\/?$/i.test(parsed.pathname)) return parsed.href;
+  } catch { /* Leave invalid contacts unlinked. */ }
+  return null;
+}
+
+function buildDirectCard(item) {
+  const card = $('direct-card-template').content.firstElementChild.cloneNode(true);
+  card.querySelector('[data-title]').textContent = item.title || 'Вакансия без названия';
+  card.querySelector('[data-company]').textContent = item.company || 'Работодатель не указан';
+  const salary = card.querySelector('[data-salary]');
+  const salaryText = typeof item.salary_text === 'string' ? item.salary_text.trim() : '';
+  salary.textContent = salaryText || 'Зарплата не указана';
+  salary.classList.toggle('is-unspecified', !salaryText);
+  const date = card.querySelector('[data-date]');
+  date.textContent = formatDate(item.published_at);
+  date.hidden = !date.textContent;
+  if (!date.hidden) date.dateTime = item.published_at.slice(0, 10);
+
+  const href = directContactUrl(item.contact);
+  if (!href) return card;
+  const link = card.querySelector('[data-contact]');
+  const kind = item.contact.kind;
+  link.href = href;
+  link.hidden = false;
+  if (kind !== 'phone') {
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.addEventListener('click', (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const app = webApp();
+      const method = kind === 'telegram' ? 'openTelegramLink' : 'openLink';
+      if (typeof app?.[method] !== 'function') return;
+      try {
+        app[method](href);
+        event.preventDefault();
+      } catch { /* Let the validated anchor handle navigation. */ }
+    });
+  }
+  return card;
+}
+
 function setFavoriteUi(button, on) {
   button.classList.toggle('is-on', on);
   button.setAttribute('aria-pressed', String(on));
@@ -163,22 +213,28 @@ function setFavoriteUi(button, on) {
 }
 
 async function toggleFavorite(item, card, button) {
+  if (button.disabled) return;
   const next = !item.is_favorite;
+  const seq = requestSeq;
+  const isCurrent = () => seq === requestSeq && card.isConnected;
   item.is_favorite = next;
   setFavoriteUi(button, next);
+  button.disabled = true;
   const path = '/api/favorites/' + encodeURIComponent(item.key);
   try {
     await call(path, null, next ? 'POST' : 'DELETE');
+    if (!isCurrent()) return;
+    haptic();
+    if (!next && tab === 'favorites') {
+      card.remove();
+      syncListState();
+    }
   } catch (error) {
     item.is_favorite = !next;
     setFavoriteUi(button, !next);
-    $('count').textContent = FAVORITE_ERROR;
-    return;
-  }
-  haptic();
-  if (!next && tab === 'favorites') {
-    card.remove();
-    syncListState();
+    if (isCurrent()) $('count').textContent = FAVORITE_ERROR;
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -256,14 +312,19 @@ function syncListState() {
     : '';
 }
 
-function renderList(items, favoritesTab) {
+function renderList(items, listTab) {
   const template = $('card-template');
-  $('feed-list').replaceChildren(...items.map((item) => buildCard(template, item)));
-  $('feed-empty-title').textContent = favoritesTab ? 'В избранном пока пусто' : 'Ничего не нашлось';
-  $('feed-empty-text').textContent = favoritesTab
-    ? 'Нажми сердечко на вакансии в ленте, и она появится здесь.'
+  $('feed-list').replaceChildren(...items.map((item) => item.source === 'direct'
+    ? buildDirectCard(item)
+    : buildCard(template, item)));
+  const favoritesTab = listTab === 'favorites';
+  const directTab = listTab === 'direct';
+  $('feed-empty-title').textContent = directTab ? 'Пока нет прямых вакансий.'
+    : favoritesTab ? 'В избранном пока пусто' : 'Ничего не нашлось';
+  $('feed-empty-text').textContent = directTab ? 'Но вы можете стать первым работодателем! Напишите /hire в боте'
+    : favoritesTab ? 'Нажми сердечко на вакансии в ленте, и она появится здесь.'
     : 'Сними часть фильтров или поменяй настройки в боте.';
-  $('reset-filters').hidden = favoritesTab;
+  $('reset-filters').hidden = listTab !== 'feed';
   syncListState();
   showState('feed');
 }
@@ -272,7 +333,8 @@ function hasActiveFilters() {
   return filters.spheres.size > 0 || filters.remote !== null || filters.minSalary !== null;
 }
 
-function feedPath() {
+function feedPath(listTab = tab) {
+  if (listTab === 'direct') return '/api/vacancies?source=direct';
   const params = new URLSearchParams();
   if (filters.spheres.size) params.set('sphere', [...filters.spheres].join(','));
   if (filters.remote !== null) params.set('remote', String(filters.remote));
@@ -355,6 +417,7 @@ function syncTabs() {
   });
   $('tabs').hidden = !onboardingShown;
   $('filters').hidden = !options || tab !== 'feed';
+  $('premium-banner').hidden = premium || tab === 'direct';
 }
 
 function renderPremium(isPremium) {
@@ -366,7 +429,7 @@ function renderPremium(isPremium) {
   $('premium-buy').hidden = premium;
   $('premium-active').hidden = !premium;
   $('premium-buy').textContent = PREMIUM_PRICE;
-  $('premium-banner').hidden = premium;
+  $('premium-banner').hidden = premium || tab === 'direct';
   $('analytics-premium').hidden = premium;
   document.querySelectorAll('[data-lock]').forEach((icon) => {
     icon.hidden = premium;
@@ -1161,26 +1224,24 @@ function resetFilters(opts) {
 }
 
 async function loadList() {
-  const favoritesTab = tab === 'favorites';
+  const listTab = tab;
   const seq = ++requestSeq;
+  const isCurrent = () => seq === requestSeq && listTab === tab;
   $('feed-list').setAttribute('aria-busy', 'true');
   try {
-    const data = await call(favoritesTab ? '/api/favorites' : feedPath());
-    if (seq !== requestSeq) return;
-    if (!favoritesTab && !options) {
+    const data = await call(listTab === 'favorites' ? '/api/favorites' : feedPath(listTab));
+    if (!isCurrent()) return;
+    if (listTab === 'feed' && !options) {
       options = data.options || {};
       buildFilterBar();
       syncTabs();
     }
-    if (!favoritesTab) {
-      renderPremium(data.premium);
-    }
-    renderList(data.items, favoritesTab);
+    if (listTab === 'feed') renderPremium(data.premium);
+    renderList(data.items, listTab);
   } catch (error) {
-    if (seq !== requestSeq) return;
-    showError(errorText(error));
+    if (isCurrent()) showError(errorText(error));
   } finally {
-    if (seq === requestSeq) $('feed-list').removeAttribute('aria-busy');
+    if (isCurrent()) $('feed-list').removeAttribute('aria-busy');
   }
 }
 

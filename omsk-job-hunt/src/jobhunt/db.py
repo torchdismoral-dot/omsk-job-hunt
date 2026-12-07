@@ -415,7 +415,7 @@ class DB:
         contact_info: str,
     ) -> int:
         now = datetime.now(timezone.utc)
-        # Временный срок: правила публикации после модерации пока не определены.
+        # Предварительный срок; при одобрении отсчитываем его заново.
         expires_at = now + timedelta(days=7)
         with self.conn:
             cursor = self.conn.execute(
@@ -442,6 +442,21 @@ class DB:
             (limit,),
         ).fetchall()
 
+    def list_approved_employer_vacancies(
+        self, *, limit: int, before: tuple[str, int] | None = None
+    ) -> list[sqlite3.Row]:
+        """Return a newest-first page, excluding the (created_at, id) cursor itself."""
+        if limit <= 0:
+            return []
+        query = _EMPLOYER_VACANCY_SELECT + "WHERE v.status = 'approved' AND v.expires_at > ?"
+        params: tuple[str | int, ...] = (_now(),)
+        if before is not None:
+            query += " AND (v.created_at, v.id) < (?, ?)"
+            params += before
+        return self.conn.execute(
+            query + " ORDER BY v.created_at DESC, v.id DESC LIMIT ?", (*params, limit)
+        ).fetchall()
+
     def approve_employer_vacancy(
         self,
         vacancy_id: int,
@@ -450,15 +465,16 @@ class DB:
         needs_experience: bool,
         work_format: str,
     ) -> bool:
+        expires_at = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(timespec="seconds")
         with self.conn:
             return self.conn.execute(
                 """UPDATE employer_vacancies
                    SET status = 'approved', is_direct_employer = ?, needs_experience = ?,
-                       is_remote = ?, work_format = ?, rejection_reason = NULL
+                       is_remote = ?, work_format = ?, rejection_reason = NULL, expires_at = ?
                    WHERE id = ? AND status = 'pending'""",
                 (
                     int(is_direct_employer), int(needs_experience),
-                    int(work_format == "remote"), work_format, vacancy_id,
+                    int(work_format == "remote"), work_format, expires_at, vacancy_id,
                 ),
             ).rowcount == 1
 

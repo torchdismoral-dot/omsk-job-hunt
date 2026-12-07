@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from aiogram.exceptions import TelegramForbiddenError
@@ -25,10 +26,12 @@ OFFICE = "🏢 Офис"
 HYBRID = "🔄 Гибрид"
 APPROVE = "✅ Одобрить"
 REJECT = "❌ Отклонить"
-APPROVED_NOTICE = "Ваша вакансия одобрена. Она пока не отображается в ленте."
+APPROVED_NOTICE = "Ваша вакансия одобрена и опубликована в /direct на 7 дней."
 DESCRIPTION = "Консультировать клиентов мастерской"
 CONTACT = "@Omsk_HR"
 TITLE = "Вакансия работодателя: консультант"
+READER = {"id": 778, "is_bot": False, "first_name": "Соискатель"}
+READER_CHAT = {"id": READER["id"], "type": "private"}
 
 
 class ModerationBot(RecordingBot):
@@ -131,7 +134,7 @@ def assert_not_in_feed(flow, title=TITLE):
         assert title not in {vacancy.title for vacancy in load(db, Settings(), None, "date")}
 
 
-def test_hire_alert_and_approve_hybrid_without_publishing(flow):
+def test_hire_alert_and_approve_hybrid_publishes_only_in_direct(flow):
     async def run():
         vacancy_id = await submit(flow)
         assert_not_in_feed(flow)
@@ -144,6 +147,10 @@ def test_hire_alert_and_approve_hybrid_without_publishing(flow):
         )
         decision = await checklist(flow, start)
         assert status(flow, vacancy_id) == "pending"
+        await flow.say("/direct", READER_CHAT, user=READER)
+        (_, pending_text, _), = messages_to(flow, READER["id"])
+        assert pending_text and TITLE not in pending_text
+
         employer_count = len(messages_to(flow, USER["id"]))
         await press(flow, decision[APPROVE])
         assert flow.rows("""
@@ -154,7 +161,10 @@ def test_hire_alert_and_approve_hybrid_without_publishing(flow):
         assert await admin_state(flow).get_state() is None
         assert await admin_state(flow).get_data() == {}
         assert_not_in_feed(flow)
-        assert {chat_id for chat_id, _, _ in flow.bot.sent} == {USER["id"], ADMIN_ID}
+        assert messages_to(flow, READER["id"]) == [(READER["id"], pending_text, messages_to(flow, READER["id"])[0][2])]
+        await flow.say("/direct", READER_CHAT, user=READER)
+        (_, published_text, _), = messages_to(flow, READER["id"])[1:]
+        assert TITLE in published_text
 
         # Neither the completed decision nor its original alert can reopen it.
         for old in (decision[APPROVE], decision[REJECT], start):

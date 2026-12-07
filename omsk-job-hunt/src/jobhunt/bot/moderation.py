@@ -16,7 +16,7 @@ from ..db import DB
 
 log = logging.getLogger(__name__)
 PREFIX = "hiremod:"
-APPROVED = "Ваша вакансия одобрена. Она пока не отображается в ленте."
+APPROVED = "Ваша вакансия одобрена и опубликована в /direct на 7 дней."
 DIRECT = {"direct": "🏢 Прямой", "agency": "🤝 Агентство"}
 EXPERIENCE = {"no": "✅ Без опыта", "yes": "❌ С опытом"}
 FORMATS = {"remote": "🏠 Удаленка", "office": "🏢 Офис", "hybrid": "🔄 Гибрид"}

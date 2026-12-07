@@ -3,16 +3,19 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import re
 import sqlite3
 import time
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from aiogram.utils.web_app import check_webapp_signature, parse_webapp_init_data
 from aiohttp import web
 from telethon.errors import RPCError
 
+from ..bot.contacts import contact_kind
 from ..bot.keyboards import SALARY_CHOICES
 from ..bot.monitor import MonitorInputError, MonitorService, MonitorUnavailable
 from ..bot.prefs import (
@@ -138,6 +141,7 @@ def vacancy_json(vacancy, favorite: bool = False) -> dict:
         description = description[: DESCRIPTION_LIMIT - 1].rstrip() + "…"
     return {
         "key": vacancy.key,
+        "source": vacancy.source,
         "is_favorite": favorite,
         "title": vacancy.title,
         "company": vacancy.company,
@@ -147,6 +151,38 @@ def vacancy_json(vacancy, favorite: bool = False) -> dict:
         "published_at": vacancy.published_at,
         "url": vacancy.url,
         "description": description,
+    }
+
+
+def direct_contact_json(value: str) -> dict | None:
+    if len(value) > 2048 or "\x7f" in value:
+        return None
+    kind = contact_kind(value)
+    if kind == "hh":
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        if not host or not re.fullmatch(r"(?:[a-z0-9-]+\.)*hh\.ru", host):
+            return None
+        url = parsed._replace(scheme="https", netloc=host).geturl()
+    elif kind == "telegram":
+        url = f"https://t.me/{value[1:]}"
+    elif kind == "phone":
+        digits = re.sub(r"[^0-9]", "", value)
+        url = "tel:" + ("+" if value.startswith("+") else "") + digits
+    else:
+        return None
+    return {"kind": kind, "url": url}
+
+
+def direct_vacancy_json(row: sqlite3.Row) -> dict:
+    return {
+        "key": f"direct:{row['id']}",
+        "source": "direct",
+        "title": row["title"],
+        "company": row["company_name"],
+        "salary_text": row["salary"],
+        "published_at": row["created_at"],
+        "contact": direct_contact_json(row["contact_info"]),
     }
 
 
@@ -290,31 +326,44 @@ async def vacancies(request: web.Request) -> web.Response:
         filters = parse_filters(request.query)
     except FilterError as error:
         return _error(400, str(error))
+    source = request.query.get("source")
+    if source not in {None, "direct", "parsed"}:
+        return _error(400, "source: ожидается direct или parsed")
     settings = request.app[SETTINGS_KEY]
     db = DB(request.app[DB_PATH_KEY])
     try:
         prefs = db.get_user_settings(user_id)
         premium = has_premium(prefs, user_id, settings.admin_id)
-        hidden = frozenset() if premium else frozenset(
-            db.recent_keys(early_cutoff(datetime.now(timezone.utc)))
-        )
-        chosen = select_vacancies(db.all(), prefs, settings.home, filters, user_id, hidden)
-        saved = db.favorite_keys(user_id)
+        items = []
+        if source != "parsed":
+            direct = db.list_approved_employer_vacancies(limit=VACANCIES_LIMIT)
+            items.extend(map(direct_vacancy_json, direct))
+        # Фильтры профиля и ранний доступ относятся только к собранным вакансиям.
+        if source != "direct":
+            hidden = frozenset() if premium else frozenset(
+                db.recent_keys(early_cutoff(datetime.now(timezone.utc)))
+            )
+            chosen = select_vacancies(db.all(), prefs, settings.home, filters, user_id, hidden)
+            saved = db.favorite_keys(user_id)
+            items.extend(vacancy_json(vacancy, vacancy.key in saved) for vacancy in chosen)
     finally:
         db.close()
+    if source is None:
+        items.sort(key=lambda item: (item["published_at"] or "", item["published_at"] is not None), reverse=True)
+        items = items[:VACANCIES_LIMIT]
     return _json(
         {
             "user_id": user_id,
             "premium": premium,
             "early_hours": PREMIUM_EARLY_HOURS,
-            "count": len(chosen),
+            "count": len(items),
             "filters": {
                 "spheres": list(filters.spheres or ()),
                 "remote": filters.remote,
                 "min_salary": filters.min_salary,
             },
             "options": filter_options(),
-            "items": [vacancy_json(vacancy, vacancy.key in saved) for vacancy in chosen],
+            "items": items,
         }
     )
 
