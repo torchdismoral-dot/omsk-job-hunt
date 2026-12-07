@@ -39,6 +39,7 @@ from .handlers import build_router
 from .help import commands_for
 from .keyboards import SHUTTER_BUTTON_TEXT
 from .manual_reply import REPLY_PROMPT
+from .moderation import Moderation
 from .monitor import MonitorService, is_monitor_command
 from .storage import SQLiteStorage
 
@@ -123,6 +124,12 @@ class LogUpdates(BaseMiddleware):
             and data.get("raw_state") in EmployerVacancy.__all_states_names__
         ):
             description = f"message chat={message.chat.id} employer input (redacted)"
+        elif (
+            message is not None
+            and message.chat.type == "private"
+            and data.get("raw_state") == Moderation.reason.state
+        ):
+            description = f"message chat={message.chat.id} moderation input (redacted)"
         else:
             description = describe_update(event)
         log.info("входящее: %s", description)

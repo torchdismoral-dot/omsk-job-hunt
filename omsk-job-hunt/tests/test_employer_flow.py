@@ -23,44 +23,44 @@ COMPANY = "Омская мастерская"
 CATEGORY = (100, "workshop", "Работа в мастерской")
 TITLE = "Менеджер по продажам"
 SALARY = "от 40 000 ₽"
-SUCCESS = "Спасибо! Ваша вакансия отправлена на модерацию. Мы опубликуем её после проверки."
+SUCCESS = "Спасибо! Ваша вакансия отправлена на модерацию."
 
 
 class EmployerFlow:
-    def __init__(self, db_path):
+    def __init__(self, db_path, *, settings=None, bot=None):
         self.db_path = str(db_path)
-        self.bot = RecordingBot()
+        self.bot = bot if bot is not None else RecordingBot()
         self.dispatcher = Dispatcher(storage=MemoryStorage())
-        self.dispatcher.include_router(build_router(Settings(), self.db_path))
+        self.dispatcher.include_router(build_router(settings or Settings(), self.db_path))
         self.ids = count(1)
         self.date = int(time.time())
         self.state = self.context(PRIVATE)
         with closing(DB(self.db_path)) as db, db.conn:
             db.conn.execute("INSERT INTO categories (id, slug, name) VALUES (?, ?, ?)", CATEGORY)
 
-    def context(self, chat):
+    def context(self, chat, *, user=USER):
         return self.dispatcher.fsm.get_context(
-            bot=self.bot, chat_id=chat["id"], user_id=USER["id"],
+            bot=self.bot, chat_id=chat["id"], user_id=user["id"],
         )
 
     async def feed(self, update_id, **event):
         update = Update.model_validate({"update_id": update_id, **event}, context={"bot": self.bot})
         await self.dispatcher.feed_update(self.bot, update)
 
-    async def say(self, text, chat=PRIVATE):
+    async def say(self, text, chat=PRIVATE, *, user=USER):
         update_id = next(self.ids)
         await self.feed(update_id, message={
-            "message_id": update_id, "date": self.date, "chat": chat, "from": USER, "text": text,
+            "message_id": update_id, "date": self.date, "chat": chat, "from": user, "text": text,
         })
 
-    async def press(self, data, chat=PRIVATE):
+    async def press(self, data, chat=PRIVATE, *, user=USER):
         update_id = next(self.ids)
         await self.feed(update_id, callback_query={
-            "id": str(update_id), "from": USER, "chat_instance": str(chat["id"]), "data": data,
+            "id": str(update_id), "from": user, "chat_instance": str(chat["id"]), "data": data,
             "message": {
                 "message_id": update_id, "date": self.date, "chat": chat,
                 "from": {"id": self.bot.id, "is_bot": True, "first_name": "OmWork"},
-                "text": "В какой категории разместим вакансию?",
+                "text": "Сообщение с кнопками",
             },
         })
 

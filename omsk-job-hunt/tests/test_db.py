@@ -78,9 +78,10 @@ def test_db_startup_preserves_legacy_vacancy(tmp_path):
         assert db.conn.execute("SELECT * FROM employer_vacancies").fetchall() == []
 
 
-def _create_legacy_employer_schema(conn):
+def _create_legacy_employer_schema(conn, *, allows_pending=False):
+    statuses = "'pending', 'active', 'archive'" if allows_pending else "'active', 'archive'"
     conn.executescript(
-        """
+        f"""
         CREATE TABLE employers (
           id INTEGER PRIMARY KEY, telegram_id INTEGER NOT NULL UNIQUE,
           username TEXT, company_name TEXT, contact_phone TEXT,
@@ -96,7 +97,7 @@ def _create_legacy_employer_schema(conn):
           category_id INTEGER NOT NULL REFERENCES categories (id),
           title TEXT NOT NULL, description TEXT NOT NULL, salary TEXT NOT NULL,
           contact_info TEXT NOT NULL,
-          status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archive')),
+          status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ({statuses})),
           is_boosted INTEGER NOT NULL DEFAULT 0 CHECK (is_boosted IN (0, 1)),
           created_at TEXT NOT NULL, expires_at TEXT NOT NULL
         );
@@ -104,17 +105,28 @@ def _create_legacy_employer_schema(conn):
         CREATE INDEX employer_vacancies_by_category
           ON employer_vacancies (category_id, status, expires_at);
         CREATE INDEX legacy_boosted ON employer_vacancies (expires_at) WHERE is_boosted = 1;
+        CREATE TABLE vacancy_refs (
+          vacancy_id INTEGER REFERENCES employer_vacancies (id) ON DELETE CASCADE
+        );
+        CREATE VIEW legacy_vacancies AS SELECT id, title FROM employer_vacancies;
+        CREATE TABLE vacancy_audit (vacancy_id INTEGER, status TEXT);
+        CREATE TRIGGER legacy_status_audit AFTER UPDATE OF status ON employer_vacancies
+        BEGIN
+          INSERT INTO vacancy_audit VALUES (NEW.id, NEW.status);
+        END;
 
         INSERT INTO employers VALUES (15, 100, 'owner', 'ООО', '+7000', 1, '2026-12-01');
         INSERT INTO categories VALUES (25, 'office', 'Мой офис');
         INSERT INTO employer_vacancies VALUES
           (35, 15, 25, 'A', 'Desc A', '100', '@a', 'active', 1, '2026-12-01', '2026-12-08'),
           (45, 15, 25, 'B', 'Desc B', '200', '@b', 'archive', 0, '2026-12-02', '2026-12-09');
+        INSERT INTO vacancy_refs VALUES (35);
         """
     )
 
 
-def test_init_db_migrates_legacy_employer_vacancies(tmp_path):
+@pytest.mark.parametrize("allows_pending", [False, True])
+def test_init_db_migrates_legacy_employer_vacancies(tmp_path, allows_pending):
     path = tmp_path / "legacy-employers.db"
     vacancies = "SELECT * FROM employer_vacancies ORDER BY id"
     indexes = """SELECT name, sql FROM sqlite_master
@@ -125,17 +137,27 @@ def test_init_db_migrates_legacy_employer_vacancies(tmp_path):
                    created_at, expires_at)
                 VALUES (?, ?, 'C', 'Desc C', '300', '@c', '2026-12-03', '2026-12-10')"""
     with closing(sqlite3.connect(path)) as conn:
-        _create_legacy_employer_schema(conn)
+        _create_legacy_employer_schema(conn, allows_pending=allows_pending)
+        if allows_pending:
+            with conn:
+                conn.execute("UPDATE employer_vacancies SET status = 'pending' WHERE id = 35")
         original_rows = conn.execute(vacancies).fetchall()
         original_indexes = conn.execute(indexes).fetchall()
         original_fks = conn.execute(foreign_keys).fetchall()
         original_employer = conn.execute("SELECT * FROM employers").fetchone()
         with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
-            conn.execute("UPDATE employer_vacancies SET status = 'pending' WHERE id = 35")
+            conn.execute("UPDATE employer_vacancies SET status = 'approved' WHERE id = 35")
 
     with closing(sqlite3.connect(path)) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
         init_db(conn)
-        assert conn.execute(vacancies).fetchall() == original_rows
+        assert conn.execute(vacancies).fetchall() == [
+            row + (0, 0, 0, None, None) for row in original_rows
+        ]
+        assert conn.execute("SELECT * FROM vacancy_refs").fetchall() == [(35,)]
+        assert conn.execute("SELECT * FROM legacy_vacancies ORDER BY id").fetchall() == [
+            (35, 'A'), (45, 'B'),
+        ]
         assert conn.execute(indexes).fetchall() == original_indexes
         assert conn.execute(foreign_keys).fetchall() == original_fks
         assert conn.execute("SELECT * FROM employers").fetchone() == original_employer
@@ -152,7 +174,11 @@ def test_init_db_migrates_legacy_employer_vacancies(tmp_path):
             new_id = conn.execute(insert, (15, 25)).lastrowid
             status = "SELECT status FROM employer_vacancies WHERE id = ?"
             assert conn.execute(status, (new_id,)).fetchone() == ("active",)
-            conn.execute("UPDATE employer_vacancies SET status = 'pending' WHERE id = ?", (new_id,))
+            for value in ('approved', 'rejected', 'pending'):
+                conn.execute("UPDATE employer_vacancies SET status = ? WHERE id = ?", (value, new_id))
+            assert conn.execute(
+                "SELECT status FROM vacancy_audit WHERE vacancy_id = ? ORDER BY rowid", (new_id,)
+            ).fetchall() == [('approved',), ('rejected',), ('pending',)]
             with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
                 conn.execute("UPDATE employer_vacancies SET status = 'unknown' WHERE id = ?", (new_id,))
             with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
@@ -237,15 +263,111 @@ def test_list_categories_and_submit_employer_vacancy(tmp_path):
         assert db.all() == []
 
     with closing(DB(path)) as db:
-        row = db.conn.execute("SELECT * FROM employer_vacancies WHERE id = ?", (vacancy_id,)).fetchone()
+        row = db.get_employer_vacancy(vacancy_id)
+        assert isinstance(row, sqlite3.Row)
         assert {key: row[key] for key in fields} == fields
+        assert (row["company_name"], row["telegram_id"], row["category_name"]) == ("ООО", 100, "Курьер")
         assert row["status"] == "pending"
-        assert row["is_boosted"] == 0
+        assert all(row[flag] == 0 for flag in (
+            "is_boosted", "is_direct_employer", "needs_experience", "is_remote",
+        ))
+        assert row["work_format"] is row["rejection_reason"] is None
+        assert db.list_pending_employer_vacancies() == [row]
+        assert db.get_employer_vacancy(vacancy_id + 1) is None
         created_at = datetime.fromisoformat(row["created_at"])
         expires_at = datetime.fromisoformat(row["expires_at"])
         assert created_at.utcoffset() == expires_at.utcoffset() == timedelta(0)
         assert earliest <= created_at <= latest
         assert expires_at - created_at == timedelta(days=7)
+
+
+def _submit_moderation_vacancy(db):
+    return db.submit_employer_vacancy(
+        employer_id=db.upsert_employer(100, None, None),
+        category_id=db.list_categories()[0]["id"],
+        title="Курьер",
+        salary="50 000 ₽",
+        description="Доставка",
+        contact_info="@owner",
+    )
+
+
+def test_pending_employer_vacancies_filter_and_limit():
+    with closing(DB(":memory:")) as db:
+        ids = [_submit_moderation_vacancy(db) for _ in range(26)]
+        with db.conn:
+            db.conn.execute("UPDATE employer_vacancies SET created_at = '2026-12-01'")
+            db.conn.execute(
+                "UPDATE employer_vacancies SET created_at = '2026-11-30' WHERE id = ?", (ids[-1],)
+            )
+            db.conn.executemany(
+                "UPDATE employer_vacancies SET status = ? WHERE id = ?",
+                zip(("active", "archive", "approved", "rejected"), ids),
+            )
+        expected = [ids[-1], *ids[4:-1]]
+        assert [row["id"] for row in db.list_pending_employer_vacancies()] == expected[:20]
+        assert [row["id"] for row in db.list_pending_employer_vacancies(2)] == expected[:2]
+        assert db.list_pending_employer_vacancies(0) == []
+
+
+def test_employer_moderation_only_changes_pending_once(tmp_path):
+    path = tmp_path / "moderation.db"
+    approval = dict(is_direct_employer=True, needs_experience=True, work_format="hybrid")
+    with closing(DB(path)) as db, closing(DB(path)) as other:
+        approved, rejected, active, archive = [_submit_moderation_vacancy(db) for _ in range(4)]
+        with db.conn:
+            db.conn.executemany(
+                "UPDATE employer_vacancies SET status = ? WHERE id = ?",
+                (("active", active), ("archive", archive)),
+            )
+        assert other.get_employer_vacancy(approved)["status"] == "pending"
+        assert db.approve_employer_vacancy(approved, **approval) is True
+        assert other.reject_employer_vacancy(approved, "Позднее решение") is False
+        assert db.reject_employer_vacancy(rejected, "Неверные контакты") is True
+        assert other.approve_employer_vacancy(rejected, **approval) is False
+        for vacancy_id in (approved, rejected, active, archive, archive + 1):
+            assert other.approve_employer_vacancy(vacancy_id, **approval) is False
+            assert other.reject_employer_vacancy(vacancy_id, "Другая причина") is False
+        row = other.get_employer_vacancy(approved)
+        assert row["status"] == "approved"
+        assert row["is_direct_employer"] == row["needs_experience"] == 1
+        assert row["work_format"] == "hybrid"
+        assert row["rejection_reason"] is None
+        row = other.get_employer_vacancy(rejected)
+        assert row["status"] == "rejected"
+        assert row["rejection_reason"] == "Неверные контакты"
+        assert row["is_direct_employer"] == row["needs_experience"] == 0
+        assert row["work_format"] is None
+        assert other.list_pending_employer_vacancies() == []
+        assert other.all() == []
+
+
+@pytest.mark.parametrize("work_format, is_remote", [("remote", 1), ("office", 0), ("hybrid", 0)])
+def test_employer_approval_derives_remote_flag(work_format, is_remote):
+    with closing(DB(":memory:")) as db:
+        vacancy_id = _submit_moderation_vacancy(db)
+        assert db.approve_employer_vacancy(
+            vacancy_id, is_direct_employer=False, needs_experience=False, work_format=work_format
+        ) is True
+        row = db.get_employer_vacancy(vacancy_id)
+        assert row["work_format"] == work_format
+        assert row["is_remote"] == is_remote
+        assert row["is_direct_employer"] == row["needs_experience"] == 0
+
+
+def test_employer_moderation_constraints():
+    with closing(DB(":memory:")) as db:
+        vacancy_id = _submit_moderation_vacancy(db)
+        for flag in ("is_boosted", "is_direct_employer", "needs_experience", "is_remote"):
+            with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+                with db.conn:
+                    db.conn.execute(f"UPDATE employer_vacancies SET {flag} = 2")
+        before = db.get_employer_vacancy(vacancy_id)
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+            db.approve_employer_vacancy(
+                vacancy_id, is_direct_employer=True, needs_experience=True, work_format="unknown"
+            )
+        assert db.get_employer_vacancy(vacancy_id) == before
 
 
 def test_file_db_uses_wal_and_busy_timeout(tmp_path):

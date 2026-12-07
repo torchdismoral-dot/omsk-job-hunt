@@ -14,6 +14,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from ..db import DB
+from .moderation import notify_admin
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +24,7 @@ TITLE_PROMPT = (
     "от 40 000 ₽». Можно написать должность и оплату на двух строках."
 )
 CONTACT_PROMPT = "Как с вами связаться? Пришлите ссылку на hh.ru, @username или телефон."
-SUBMITTED = "Спасибо! Ваша вакансия отправлена на модерацию. Мы опубликуем её после проверки."
+SUBMITTED = "Спасибо! Ваша вакансия отправлена на модерацию."
 
 
 class EmployerVacancy(StatesGroup):
@@ -55,7 +56,7 @@ def _valid_contact(value: str) -> bool:
         return False
 
 
-def build_employer_router(db_path: str) -> Router:
+def build_employer_router(db_path: str, admin_id: int | None = None) -> Router:
     router = Router(name="employer")
     router.message.filter(F.chat.type == "private")
     router.callback_query.filter(F.message.chat.type == "private")
@@ -163,7 +164,7 @@ def build_employer_router(db_path: str) -> Router:
         draft = await state.get_data()
         try:
             with closing(DB(db_path)) as db:
-                db.submit_employer_vacancy(
+                vacancy_id = db.submit_employer_vacancy(
                     employer_id=draft["employer_id"],
                     category_id=draft["category_id"],
                     title=draft["title"],
@@ -176,6 +177,10 @@ def build_employer_router(db_path: str) -> Router:
             await message.answer("Не удалось сохранить вакансию. Пришлите контакт ещё раз или начните заново: /hire.")
             return
         await state.clear()
-        await message.answer(SUBMITTED)
+        try:
+            await message.answer(SUBMITTED)
+        finally:
+            if admin_id is not None:
+                await notify_admin(message.bot, db_path, admin_id, vacancy_id)
 
     return router

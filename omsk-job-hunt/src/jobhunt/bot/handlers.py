@@ -15,6 +15,7 @@ from .employer import build_employer_router
 from .feed import send_slice
 from .help import build_help_router
 from .keyboards import MODE_LABELS, main_menu_keyboard
+from .moderation import build_moderation_router
 from .monitor import MonitorService, build_monitor_group_router, build_monitor_router
 from .onboarding import build_onboarding_router
 from .referrals import build_referral_router
@@ -28,13 +29,15 @@ def build_router(
 ) -> Router:
     router = Router()
     # Команды админа не должны попасть в FSM-перехват онбординга.
+    if settings.admin_id is not None:
+        router.include_router(build_moderation_router(db_path, settings.admin_id))
     router.include_router(build_admin_router(settings, db_path))
     if settings.admin_id is not None:
         if monitor_service is None:
             # Офлайн-команды доступны и без фонового опроса.
             monitor_service = MonitorService(db_path)
         router.include_router(build_monitor_router(settings, monitor_service))
-    router.include_router(build_employer_router(db_path))
+    router.include_router(build_employer_router(db_path, settings.admin_id))
     router.include_router(build_onboarding_router(settings, db_path))
     router.include_router(build_webapp_router(settings, db_path))
     router.include_router(build_donate_router(settings, db_path))

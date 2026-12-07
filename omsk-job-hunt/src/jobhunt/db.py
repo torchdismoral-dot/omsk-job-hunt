@@ -24,8 +24,20 @@ class UserSettings:
     is_premium: bool = False
 
 
-_EMPLOYER_VACANCIES_DDL = """
-CREATE TABLE {target} (
+_EMPLOYER_STATUS_CHECK = "CHECK (status IN ('pending', 'active', 'archive', 'approved', 'rejected'))"
+_EMPLOYER_MODERATION_COLUMNS = {
+    "is_direct_employer": "INTEGER NOT NULL DEFAULT 0 CHECK (is_direct_employer IN (0, 1))",
+    "needs_experience": "INTEGER NOT NULL DEFAULT 0 CHECK (needs_experience IN (0, 1))",
+    "is_remote": "INTEGER NOT NULL DEFAULT 0 CHECK (is_remote IN (0, 1))",
+    "work_format": "TEXT CHECK (work_format IN ('remote', 'office', 'hybrid'))",
+    "rejection_reason": "TEXT",
+}
+_EMPLOYER_MODERATION_DDL = ",\n  ".join(
+    f"{name} {decl}" for name, decl in _EMPLOYER_MODERATION_COLUMNS.items()
+)
+
+_EMPLOYER_VACANCIES_DDL = f"""
+CREATE TABLE IF NOT EXISTS employer_vacancies (
   id           INTEGER PRIMARY KEY,
   employer_id  INTEGER NOT NULL REFERENCES employers (id),
   category_id  INTEGER NOT NULL REFERENCES categories (id),
@@ -33,11 +45,19 @@ CREATE TABLE {target} (
   description  TEXT NOT NULL,
   salary       TEXT NOT NULL,
   contact_info TEXT NOT NULL,
-  status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('pending', 'active', 'archive')),
+  status       TEXT NOT NULL DEFAULT 'active' {_EMPLOYER_STATUS_CHECK},
   is_boosted   INTEGER NOT NULL DEFAULT 0 CHECK (is_boosted IN (0, 1)),
   created_at   TEXT NOT NULL,
-  expires_at   TEXT NOT NULL
+  expires_at   TEXT NOT NULL,
+  {_EMPLOYER_MODERATION_DDL}
 );
+"""
+
+_EMPLOYER_VACANCY_SELECT = """
+SELECT v.*, e.company_name, e.telegram_id, c.name AS category_name
+FROM employer_vacancies AS v
+JOIN employers AS e ON e.id = v.employer_id
+JOIN categories AS c ON c.id = v.category_id
 """
 
 SCHEMA = f"""
@@ -166,7 +186,7 @@ CREATE TABLE IF NOT EXISTS categories (
   name TEXT NOT NULL
 );
 
-{_EMPLOYER_VACANCIES_DDL.format(target='IF NOT EXISTS employer_vacancies')}
+{_EMPLOYER_VACANCIES_DDL}
 
 CREATE INDEX IF NOT EXISTS employer_vacancies_by_employer
   ON employer_vacancies (employer_id);
@@ -185,53 +205,66 @@ DEFAULT_CATEGORIES = (
 
 
 _LEGACY_EMPLOYER_STATUS = re.compile(
-    r"CHECK\s*\(\s*status\s+IN\s*\(\s*'active'\s*,\s*'archive'\s*\)\s*\)",
+    r"CHECK\s*\(\s*status\s+IN\s*\(\s*(?:'pending'\s*,\s*)?"
+    r"'active'\s*,\s*'archive'\s*\)\s*\)",
     re.IGNORECASE,
 )
 
 
-def _migrate_employer_vacancy_status(conn: sqlite3.Connection) -> None:
+def _migrate_employer_vacancies(conn: sqlite3.Connection) -> None:
     (ddl,) = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'employer_vacancies'"
     ).fetchone()
-    if not _LEGACY_EMPLOYER_STATUS.search(ddl):
-        return
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(employer_vacancies)")]
+    if _LEGACY_EMPLOYER_STATUS.search(ddl):
+        schema_objects = conn.execute(
+            """SELECT sql FROM sqlite_master
+               WHERE tbl_name = 'employer_vacancies' AND type IN ('index', 'trigger')
+                 AND sql IS NOT NULL ORDER BY rowid"""
+        ).fetchall()
+        # Keep the original table definition (including constraints and any extra columns).
+        body = _LEGACY_EMPLOYER_STATUS.sub(_EMPLOYER_STATUS_CHECK, ddl[ddl.index('('):], count=1)
+        conn.execute(f"CREATE TABLE employer_vacancies_new {body}")
+        names = ", ".join('"' + name.replace('"', '""') + '"' for name in columns)
+        conn.execute(
+            f"INSERT INTO employer_vacancies_new ({names}) "
+            f"SELECT {names} FROM employer_vacancies"
+        )
+        conn.execute("DROP TABLE employer_vacancies")
+        # Views and triggers on other tables still reference the original name.
+        (legacy_alter_table,) = conn.execute("PRAGMA legacy_alter_table").fetchone()
+        conn.execute("PRAGMA legacy_alter_table=ON")
+        try:
+            conn.execute("ALTER TABLE employer_vacancies_new RENAME TO employer_vacancies")
+        finally:
+            conn.execute(f"PRAGMA legacy_alter_table={legacy_alter_table}")
+        for (sql,) in schema_objects:
+            conn.execute(sql)
+        if conn.execute("PRAGMA foreign_key_check(employer_vacancies)").fetchone() is not None:
+            raise sqlite3.IntegrityError("Invalid foreign key in employer_vacancies")
 
-    schema_objects = conn.execute(
-        """SELECT sql FROM sqlite_master
-           WHERE tbl_name = 'employer_vacancies' AND type IN ('index', 'trigger')
-             AND sql IS NOT NULL"""
-    ).fetchall()
-    conn.execute(_EMPLOYER_VACANCIES_DDL.format(target='employer_vacancies_new'))
-    columns = (
-        "id, employer_id, category_id, title, description, salary, contact_info, "
-        "status, is_boosted, created_at, expires_at"
-    )
-    conn.execute(
-        f"INSERT INTO employer_vacancies_new ({columns}) "
-        f"SELECT {columns} FROM employer_vacancies"
-    )
-    conn.execute("DROP TABLE employer_vacancies")
-    conn.execute("ALTER TABLE employer_vacancies_new RENAME TO employer_vacancies")
-    for (sql,) in schema_objects:
-        conn.execute(sql)
-    if conn.execute("PRAGMA foreign_key_check(employer_vacancies)").fetchone() is not None:
-        raise sqlite3.IntegrityError("Invalid foreign key in employer_vacancies")
+    for name, decl in _EMPLOYER_MODERATION_COLUMNS.items():
+        if name not in columns:
+            conn.execute(f"ALTER TABLE employer_vacancies ADD COLUMN {name} {decl}")
 
 
 def init_db(conn: sqlite3.Connection) -> None:
     """Создаёт и обновляет схему, добавляет начальные категории."""
     # Вызывается при открытии базы, до начала рабочих транзакций.
-    conn.execute("PRAGMA foreign_keys=ON")
-    with conn:
-        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
-        _migrate_employer_vacancy_status(conn)
-        # При повторном запуске сохраняем ID и названия существующих категорий.
-        conn.executemany(
-            """INSERT INTO categories (slug, name) VALUES (?, ?)
-               ON CONFLICT (slug) DO NOTHING""",
-            DEFAULT_CATEGORIES,
-        )
+    # A table rebuild must not cascade deletes to tables referencing vacancies.
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        with conn:
+            conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+            _migrate_employer_vacancies(conn)
+            # При повторном запуске сохраняем ID и названия существующих категорий.
+            conn.executemany(
+                """INSERT INTO categories (slug, name) VALUES (?, ?)
+                   ON CONFLICT (slug) DO NOTHING""",
+                DEFAULT_CATEGORIES,
+            )
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
 
 
 OMSK_TZ = ZoneInfo("Asia/Omsk")
@@ -396,6 +429,46 @@ class DB:
                 ),
             )
             return cursor.lastrowid
+
+    def get_employer_vacancy(self, vacancy_id: int) -> sqlite3.Row | None:
+        return self.conn.execute(
+            _EMPLOYER_VACANCY_SELECT + "WHERE v.id = ?", (vacancy_id,)
+        ).fetchone()
+
+    def list_pending_employer_vacancies(self, limit: int = 20) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            _EMPLOYER_VACANCY_SELECT
+            + "WHERE v.status = 'pending' ORDER BY v.created_at, v.id LIMIT ?",
+            (limit,),
+        ).fetchall()
+
+    def approve_employer_vacancy(
+        self,
+        vacancy_id: int,
+        *,
+        is_direct_employer: bool,
+        needs_experience: bool,
+        work_format: str,
+    ) -> bool:
+        with self.conn:
+            return self.conn.execute(
+                """UPDATE employer_vacancies
+                   SET status = 'approved', is_direct_employer = ?, needs_experience = ?,
+                       is_remote = ?, work_format = ?, rejection_reason = NULL
+                   WHERE id = ? AND status = 'pending'""",
+                (
+                    int(is_direct_employer), int(needs_experience),
+                    int(work_format == "remote"), work_format, vacancy_id,
+                ),
+            ).rowcount == 1
+
+    def reject_employer_vacancy(self, vacancy_id: int, reason: str) -> bool:
+        with self.conn:
+            return self.conn.execute(
+                """UPDATE employer_vacancies SET status = 'rejected', rejection_reason = ?
+                   WHERE id = ? AND status = 'pending'""",
+                (reason, vacancy_id),
+            ).rowcount == 1
 
     def upsert(self, vacancy: Vacancy) -> bool:
         """True, если вакансия встретилась впервые."""
