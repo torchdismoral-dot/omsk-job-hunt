@@ -10,6 +10,7 @@ from aiohttp import web
 
 from dataclasses import dataclass
 
+from ..bot.monitor import MonitorService
 from ..config import Settings
 from . import api as api_module
 from .meta import build_meta
@@ -26,6 +27,7 @@ class ApiDeps:
     db_path: str
     bot_username: str | None = None
     bot: object | None = None
+    monitor_service: MonitorService | None = None
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -117,7 +119,8 @@ def create_app(
     application.router.add_get(f"{MINIAPP_PATH}{{name}}", static_file)
     if api is not None:
         api_module.register(
-            application, api.bot_token, api.settings, api.db_path, api.bot_username, api.bot
+            application, api.bot_token, api.settings, api.db_path, api.bot_username, api.bot,
+            monitor_service=api.monitor_service,
         )
     return application
 

@@ -37,6 +37,7 @@ from .handlers import build_router
 from .help import commands_for
 from .keyboards import SHUTTER_BUTTON_TEXT
 from .manual_reply import REPLY_PROMPT
+from .monitor import MonitorService, is_monitor_command
 from .storage import SQLiteStorage
 
 RETRY_SECONDS = 15.0
@@ -96,6 +97,8 @@ def next_digest_at(
 def describe_update(update: Update) -> str:
     if update.message is not None:
         message = update.message
+        if is_monitor_command(message.text or ""):
+            return f"message chat={message.chat.id} monitor input (redacted)"
         command = (message.text or "").split(maxsplit=1)
         if (command and command[0].split("@", 1)[0] == "/reply") or (
             message.reply_to_message and message.reply_to_message.text == REPLY_PROMPT
@@ -119,11 +122,14 @@ async def poll_forever(
     dispatcher: Dispatcher,
     delay: float = RETRY_SECONDS,
     polling_timeout: int = DEFAULT_POLLING_TIMEOUT,
+    *,
+    close_bot_session: bool = True,
 ) -> None:
     """Бесконечный polling: сетевые сбои переживаем ретраями, процесс не роняем."""
+    options = {} if close_bot_session else {"close_bot_session": False}
     while True:
         try:
-            await dispatcher.start_polling(bot, polling_timeout=polling_timeout)
+            await dispatcher.start_polling(bot, polling_timeout=polling_timeout, **options)
             return
         except TelegramNetworkError as error:
             logging.warning("Telegram недоступен (%s), повтор через %.0f с", error, delay)
@@ -308,6 +314,14 @@ async def publish_bot_menu(bot: Bot, settings: Settings) -> None:
         log.exception("не удалось опубликовать меню бота")
 
 
+async def run_monitor(bot: Bot, service: MonitorService, admin_id: int | None) -> None:
+    try:
+        await service.run(bot, admin_id)
+    except Exception:
+        # Не выводим детали исключения: они могут содержать путь к сессии или запрос.
+        log.error("фоновый мониторинг Telegram остановился из-за ошибки")
+
+
 async def main() -> None:
     load_dotenv()
     setup_logging()
@@ -324,7 +338,8 @@ async def main() -> None:
     warning = persistence_warning(db_path)
     if warning:
         log.warning(warning)
-    dispatcher.include_router(build_router(settings, db_path))
+    monitor_service = MonitorService(db_path)
+    dispatcher.include_router(build_router(settings, db_path, monitor_service=monitor_service))
 
     scheduler = AsyncIOScheduler(timezone=BOT_TZ)
     scheduler.add_job(
@@ -357,23 +372,35 @@ async def main() -> None:
     bootstrap = asyncio.create_task(ensure_database(settings, db_path))
     background.add(bootstrap)
     bootstrap.add_done_callback(background.discard)
-    # HTTP-сервер шторки стартует до polling: Amvera проверяет живость по порту,
-    # а отказ поднять порт не должен оставлять бота без связи с Telegram.
-    runner = await start_webapp(
-        settings,
-        ApiDeps(
-            bot_token=token,
-            settings=settings,
-            db_path=db_path,
-            bot_username=await bot_username(bot),
-            bot=bot,
-        ),
+    monitor_task = asyncio.create_task(
+        run_monitor(bot, monitor_service, settings.admin_id), name="telegram-monitor"
     )
-    await publish_bot_menu(bot, settings)
+    runner = None
     try:
-        await poll_forever(bot, dispatcher, polling_timeout=settings.polling_timeout)
+        # HTTP-сервер шторки стартует до polling: Amvera проверяет живость по порту,
+        # а отказ поднять порт не должен оставлять бота без связи с Telegram.
+        runner = await start_webapp(
+            settings,
+            ApiDeps(
+                bot_token=token,
+                settings=settings,
+                db_path=db_path,
+                bot_username=await bot_username(bot),
+                bot=bot,
+                monitor_service=monitor_service,
+            ),
+        )
+        await publish_bot_menu(bot, settings)
+        await poll_forever(
+            bot, dispatcher, polling_timeout=settings.polling_timeout, close_bot_session=False
+        )
     finally:
-        await stop_webapp(runner)
+        monitor_task.cancel()
+        await asyncio.gather(monitor_task, return_exceptions=True)
+        try:
+            await stop_webapp(runner)
+        finally:
+            await bot.session.close()
 
 
 if __name__ == "__main__":

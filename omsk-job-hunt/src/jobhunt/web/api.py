@@ -3,15 +3,18 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import sqlite3
 import time
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from aiogram.utils.web_app import check_webapp_signature, parse_webapp_init_data
 from aiohttp import web
+from telethon.errors import RPCError
 
 from ..bot.keyboards import SALARY_CHOICES
+from ..bot.monitor import MonitorInputError, MonitorService, MonitorUnavailable
 from ..bot.prefs import (
     STOP_GROUPS,
     format_salary,
@@ -26,6 +29,7 @@ from ..config import Settings
 from ..db import DB, UserSettings, has_premium
 from ..filters import SPHERES, matches_user
 from ..ranker import rank
+from ..telegram_reader import SourceError
 from . import cover_letter, premium as platega, summary
 
 log = logging.getLogger(__name__)
@@ -42,6 +46,7 @@ SALARY_ANALYTICS_PATH = f"{API_PREFIX}/analytics/salaries"
 PREMIUM_CHECKOUT_PATH = f"{API_PREFIX}/premium/checkout"
 PLATEGA_CALLBACK_PATH = f"{API_PREFIX}/platega/callback"
 SETTINGS_PATH = f"{API_PREFIX}/settings"
+ADMIN_MONITOR_PATH = f"{API_PREFIX}/admin/monitor"
 AUTH_HEADER_PREFIX = "tma "
 # initData старше суток не принимаем: подпись вечная, а сессия шторки — нет.
 MAX_AUTH_AGE_SECONDS = 24 * 60 * 60
@@ -57,6 +62,7 @@ DB_PATH_KEY = web.AppKey("db_path", str)
 BOT_USERNAME_KEY = web.AppKey("bot_username", str)
 # Bot нужен, чтобы после сохранения из шторки написать в чат; в тестах его нет.
 BOT_KEY = web.AppKey("bot", object)
+MONITOR_KEY = web.AppKey("monitor_service", MonitorService)
 PREMIUM_USER_KEY = web.RequestKey("user_id", int)
 
 CORS_HEADERS = {
@@ -101,14 +107,21 @@ def bearer_init_data(request: web.Request) -> str | None:
     return header[len(AUTH_HEADER_PREFIX) :].strip() or None
 
 
+def can_manage_monitor(user_id: int, admin_id: int | None) -> bool:
+    return bool(admin_id) and user_id == admin_id
+
+
 def profile_json(prefs: UserSettings | None, user_id: int, admin_id: int | None = None) -> dict:
-    premium = has_premium(prefs, user_id, admin_id)
-    if prefs is None:
-        return {"user_id": user_id, "registered": False, "is_premium": premium}
-    return {
+    profile = {
         "user_id": user_id,
-        "registered": True,
-        "is_premium": premium,
+        "registered": prefs is not None,
+        "is_premium": has_premium(prefs, user_id, admin_id),
+        "can_manage_monitor": can_manage_monitor(user_id, admin_id),
+    }
+    if prefs is None:
+        return profile
+    return {
+        **profile,
         "city": prefs.city,
         "remote": prefs.remote,
         "job_types": list(prefs.job_types),
@@ -344,6 +357,51 @@ async def save_settings(request: web.Request) -> web.Response:
 def authorized_user(request: web.Request) -> int | None:
     init_data = bearer_init_data(request)
     return verify_init_data(request.app[TOKEN_KEY], init_data) if init_data else None
+
+
+async def admin_monitor(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    if not can_manage_monitor(user_id, request.app[SETTINGS_KEY].admin_id):
+        return _error(403, "мониторинг доступен только администратору")
+    service = request.app.get(MONITOR_KEY)
+    if service is None:
+        return _error(503, "сервис мониторинга недоступен")
+
+    try:
+        if request.method in ("GET", "HEAD"):
+            return _json({"ok": True, **asdict(await service.status())})
+
+        try:
+            body = await request.json()
+        except ValueError:
+            return _error(400, "тело должно быть JSON")
+        action = body.get("action") if isinstance(body, dict) else None
+        if action not in ("search", "recent", "add", "remove"):
+            return _error(400, "неизвестное действие мониторинга")
+        key = "query" if action == "search" else "source"
+        value = body.get(key)
+        if not isinstance(value, str) or not value.strip():
+            return _error(400, f"нужен {key}")
+        if action == "search":
+            return _json({"ok": True, "items": [asdict(item) for item in await service.search(value)]})
+        if action == "recent":
+            return _json({"ok": True, "items": [asdict(item) for item in await service.recent(value)]})
+        change = await (service.add(value) if action == "add" else service.remove(value))
+        return _json({"ok": True, **asdict(change)})
+    except MonitorInputError as exc:
+        return _error(400, str(exc))
+    except SourceError:
+        return _error(400, "не удалось прочитать публичный источник")
+    except MonitorUnavailable as exc:
+        return _error(503, str(exc))
+    except (RPCError, OSError, sqlite3.Error) as exc:
+        log.warning("Сервис мониторинга недоступен: %s", type(exc).__name__)
+        return _error(503, "сервис мониторинга временно недоступен")
+    except Exception as exc:
+        log.error("Ошибка API мониторинга: %s", type(exc).__name__)
+        return _error(500, "не удалось выполнить действие мониторинга")
 
 
 async def referrals(request: web.Request) -> web.Response:
@@ -591,6 +649,7 @@ def register(
     db_path: str,
     bot_username: str | None = None,
     bot=None,
+    monitor_service: MonitorService | None = None,
 ) -> None:
     application[TOKEN_KEY] = bot_token
     application[SETTINGS_KEY] = settings
@@ -598,6 +657,10 @@ def register(
     application[BOT_USERNAME_KEY] = bot_username
     if bot is not None:
         application[BOT_KEY] = bot
+    if monitor_service is not None:
+        application[MONITOR_KEY] = monitor_service
+    application.router.add_get(ADMIN_MONITOR_PATH, admin_monitor)
+    application.router.add_post(ADMIN_MONITOR_PATH, admin_monitor)
     application.router.add_post(AUTH_PATH, auth)
     application.router.add_post(SETTINGS_PATH, save_settings)
     application.router.add_get(VACANCIES_PATH, vacancies)

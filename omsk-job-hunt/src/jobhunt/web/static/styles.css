@@ -233,6 +233,178 @@
   border-color: #0284c7;
 }
 
+/* The rail marks the selected operation, not the health of the worker. */
+:is(#state-monitor, #open-monitor) {
+  --monitor-surface: #f9fbfc;
+  --monitor-tint: #e6f0ee;
+  --monitor-ink: #172b32;
+  --monitor-muted: #435862;
+  --monitor-line: #70898d;
+  --monitor-accent: #175c55;
+  --monitor-on-accent: #f9fbfc;
+  color: var(--monitor-ink);
+  overflow-wrap: anywhere;
+}
+
+.dark :is(#state-monitor, #open-monitor) {
+  --monitor-surface: #182226;
+  --monitor-tint: #25383a;
+  --monitor-ink: #edf5f4;
+  --monitor-muted: #bacdcc;
+  --monitor-line: #698287;
+  --monitor-accent: #98dbcf;
+  --monitor-on-accent: #182226;
+}
+
+.monitor-entry {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--monitor-line);
+  border-inline-start: 4px solid var(--monitor-accent);
+  border-radius: 0.75rem;
+  background: var(--monitor-tint);
+  text-align: start;
+}
+
+.monitor-entry strong, .monitor-entry small { display: block; }
+.monitor-entry small { color: var(--monitor-muted); }
+.monitor-entry > span:last-child { color: var(--monitor-accent); font-size: 1.5rem; }
+.monitor-back { margin-bottom: 0.75rem; }
+
+.monitor-console {
+  border: 1px solid var(--monitor-line);
+  border-radius: 0.75rem;
+  background: var(--monitor-surface);
+}
+
+.monitor-heading { padding: 1rem; border-bottom: 1px solid var(--monitor-line); }
+.monitor-heading h2 {
+  font-size: clamp(1.375rem, 5vw, 1.875rem);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  margin-block: 0.2rem 0.4rem;
+}
+
+.monitor-tag, .monitor-mono { font-family: ui-monospace, Consolas, monospace; font-size: 0.8125rem; }
+.monitor-tag { color: var(--monitor-accent); }
+.monitor-heading > p:last-child, .monitor-hint, .monitor-note { color: var(--monitor-muted); font-size: 0.875rem; }
+
+.monitor-layout { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
+.monitor-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border-inline-end: 1px solid var(--monitor-line);
+  padding: 0.75rem 0.5rem;
+}
+
+.monitor-rail button {
+  min-height: 2.75rem;
+  border-inline-start: 3px solid transparent;
+  border-radius: 0.5rem;
+  padding: 0.375rem 0.65rem;
+  text-align: start;
+  color: var(--monitor-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.monitor-rail [aria-current] {
+  border-inline-start-color: var(--monitor-accent);
+  color: var(--monitor-accent);
+  background: var(--monitor-tint);
+  font-weight: 800;
+}
+
+.monitor-workspace { padding: 0.875rem 1rem 1rem; }
+#state-monitor h3 { font-size: 1.125rem; font-weight: 750; line-height: 1.25; }
+#state-monitor :is(h2, h3, input, button, a) { scroll-margin-top: calc(5rem + env(safe-area-inset-top, 0px)); }
+.monitor-section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.monitor-capacity { color: var(--monitor-accent); }
+.monitor-note:not(:empty) { margin-block: 0.625rem; }
+.monitor-notice:not(:empty) {
+  padding: 0.625rem 1rem;
+  border-bottom: 1px solid var(--monitor-line);
+  background: var(--monitor-tint);
+  font-size: 0.875rem;
+}
+
+.monitor-status-data { display: grid; margin-block: 0.75rem; }
+.monitor-status-data > div { padding: 0.65rem 0; border-bottom: 1px solid var(--monitor-line); }
+.monitor-status-data dt { color: var(--monitor-muted); font-size: 0.8125rem; }
+.monitor-status-data dd { margin: 0.15rem 0 0; font-size: 0.875rem; }
+.monitor-status-data .monitor-signal { padding: 0.65rem 0.75rem; border: 0; border-radius: 0.5rem; background: var(--monitor-tint); }
+.monitor-signal dd { font-weight: 750; }
+#monitor-reload { margin-top: 0.5rem; }
+
+.monitor-form { margin-top: 0.875rem; }
+.monitor-form label { display: block; font-weight: 700; font-size: 0.875rem; }
+.monitor-hint { margin-top: 0.25rem; }
+.monitor-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+.monitor-controls input {
+  flex: 1 1 10rem;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  border: 1px solid var(--monitor-line);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  background: var(--monitor-surface);
+  font-size: 1rem;
+}
+.monitor-controls input::placeholder { color: var(--monitor-muted); opacity: 1; }
+
+.monitor-button {
+  min-height: 2.75rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--monitor-line);
+  border-radius: 0.5rem;
+  color: var(--monitor-ink);
+  background: var(--monitor-surface);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+.monitor-primary { border-color: var(--monitor-accent); background: var(--monitor-accent); color: var(--monitor-on-accent); }
+.monitor-button:disabled { opacity: 0.58; cursor: not-allowed; }
+.monitor-button:not(:disabled):hover, .monitor-rail button:hover { text-decoration: underline; text-underline-offset: 0.18em; }
+
+.monitor-list > li { display: grid; justify-items: start; gap: 0.35rem; padding: 0.625rem 0; border-bottom: 1px solid var(--monitor-line); }
+.monitor-list a { display: inline-flex; min-height: 2.75rem; align-items: center; color: var(--monitor-accent); text-decoration: underline; }
+.monitor-posts p { white-space: pre-wrap; font-size: 0.875rem; }
+.monitor-row-actions, .monitor-dialog-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+#monitor-remove-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(25rem, calc(100% - 2rem));
+  margin: auto;
+  border: 1px solid var(--monitor-line);
+  border-radius: 0.75rem;
+  padding: 1rem;
+  color: var(--monitor-ink);
+  background: var(--monitor-surface);
+}
+#monitor-remove-dialog::backdrop { background: rgb(15 23 42 / 0.65); }
+#monitor-remove-text { margin-block: 0.625rem 1rem; }
+.monitor-dialog-actions { justify-content: end; }
+
+#open-monitor:focus-visible, #state-monitor :focus-visible { outline: 2px solid var(--monitor-accent); outline-offset: 2px; }
+
+@media (max-width: 420px) {
+  .monitor-layout { grid-template-columns: minmax(0, 1fr); }
+  .monitor-rail {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--monitor-line);
+  }
+}
+
 .analytics-mark {
   display: grid;
   flex: 0 0 2.5rem;

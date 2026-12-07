@@ -3,7 +3,7 @@
 const API_BASE = 'https://omwork-moralcode.msk1.amvera.tech';
 const REQUEST_TIMEOUT_MS = 15000;
 const LETTER_TIMEOUT_MS = 40000;
-const STATES = ['loading', 'error', 'feed', 'profile', 'analytics', 'no-bot'];
+const STATES = ['loading', 'error', 'feed', 'profile', 'analytics', 'monitor', 'no-bot'];
 const BOT_LINK = 'https://t.me/omwork_bot';
 const PREMIUM_PRICE = 'Купить за 100 ₽';
 const PAYMENT_ERROR = 'Не удалось открыть оплату. Попробуй ещё раз.';
@@ -94,7 +94,14 @@ async function call(path, body, method, timeout = REQUEST_TIMEOUT_MS) {
   } catch (error) {
     throw new NetworkError();
   }
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) {
+    const error = new ApiError(response.status);
+    if (path === MONITOR_PATH && [400, 429, 503].includes(response.status)) {
+      const payload = await response.json().catch(() => null);
+      if (typeof payload?.error === 'string') error.detail = payload.error;
+    }
+    throw error;
+  }
   try {
     return await response.json();
   } catch (error) {
@@ -340,7 +347,7 @@ function syncFilterBar() {
 
 function syncTabs() {
   document.querySelectorAll('[data-tab]').forEach((button) => {
-    const on = button.dataset.tab === (tab === 'analytics' ? 'profile' : tab);
+    const on = button.dataset.tab === (tab === 'analytics' || tab === 'monitor' ? 'profile' : tab);
     button.classList.toggle('is-active', on);
     if (on) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -366,6 +373,7 @@ function renderPremium(isPremium) {
 }
 
 function showProfile() {
+  $('open-monitor').hidden = !monitorAllowed;
   renderPremium(premium);
   renderSettingsSummary();
   showState('profile');
@@ -731,12 +739,391 @@ function bindLetter(item, card, collapse) {
   });
 }
 
+const MONITOR_PATH = '/api/admin/monitor';
+const MONITOR_TIMEOUT_MS = 35000;
+const MONITOR_HANDLE = /^[a-z][a-z0-9_]{0,31}$/i;
+const MONITOR_POST = /^https:\/\/t\.me\/([a-z][a-z0-9_]{0,31})\/([1-9][0-9]{0,9})(?:\?comment=([1-9][0-9]{0,9}))?$/i;
+const MONITOR_SOURCE_HINT = 'Укажите @группу или ссылку вида https://t.me/channel/123.';
+const MONITOR_LOOKUP_HINT = {
+  search: 'Введите запрос, чтобы найти публичные группы.',
+  recent: MONITOR_SOURCE_HINT
+};
+let monitorAllowed = false;
+let monitor = null;
+let monitorWriting = false;
+
+function monitorPost(value) {
+  if (typeof value !== 'string' || value !== value.trim()) return null;
+  const match = MONITOR_POST.exec(value);
+  if (!match || Number(match[2]) > 2147483647 || Number(match[3]) > 2147483647) return null;
+  return `https://t.me/${match[1].toLowerCase()}/${match[2]}${match[3] ? '?comment=' + match[3] : ''}`;
+}
+
+function monitorHandle(value) {
+  if (typeof value !== 'string' || value !== value.trim()) return null;
+  const handle = value.replace(/^@/, '');
+  return MONITOR_HANDLE.test(handle) ? '@' + handle.toLowerCase() : null;
+}
+
+function monitorSource(value) {
+  const source = value.trim();
+  if (source.startsWith('@')) return monitorHandle(source);
+  return source.includes('?') ? null : monitorPost(source);
+}
+
+function monitorLink(url, label) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.textContent = label;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  const app = webApp();
+  if (app && typeof app.openTelegramLink === 'function') {
+    link.addEventListener('click', (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      // The URL was built from an allowed public handle or message path.
+      try {
+        app.openTelegramLink(url);
+        event.preventDefault();
+      } catch { /* Use the validated anchor if the Telegram bridge is unavailable. */ }
+    });
+  }
+  return link;
+}
+
+function monitorAction(text, handler, options = {}) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'monitor-button';
+  button.textContent = text;
+  if (options.source) button.setAttribute('aria-label', `${text}: ${options.source}`);
+  if (options.write) button.dataset.monitorWrite = '';
+  button.addEventListener('click', handler);
+  return button;
+}
+
+function monitorText(tag, text, className = '') {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  element.className = className;
+  return element;
+}
+
+function showMonitorPanel(view, focus = false) {
+  document.querySelectorAll('[data-monitor-view]').forEach((button) => {
+    const selected = button.dataset.monitorView === view;
+    if (selected) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+    $(button.getAttribute('aria-controls')).hidden = !selected;
+  });
+  if (focus) $(`monitor-${view}-title`).focus();
+}
+
+function syncMonitorControls() {
+  if (!monitor) return;
+  const offline = navigator.onLine === false;
+  const data = monitor.data;
+  const full = data && data.sources.length >= data.source_limit;
+  const ready = !offline && !monitor.loading && !monitor.stale && !!data;
+  $('monitor-connection').textContent = offline
+    ? 'Нет подключения. Показанные данные могут быть устаревшими.' : '';
+  $('monitor-reload').disabled = offline || monitor.loading || monitorWriting;
+  $('monitor-sources-reload').hidden = !monitor.stale || monitor.loading;
+  $('monitor-sources-reload').disabled = offline || monitorWriting;
+  $('monitor-add-button').disabled = !ready || Boolean(full) || monitorWriting;
+  document.querySelectorAll('[data-monitor-write]').forEach((button) => {
+    button.disabled = !ready || monitorWriting;
+  });
+  for (const view of ['search', 'recent']) {
+    $(`monitor-${view}-button`).disabled = offline || !!monitor.lookups[view];
+  }
+  $('monitor-remove-confirm').disabled = !ready || monitorWriting;
+}
+
+function leaveMonitor() {
+  monitor = null;
+  if ($('monitor-remove-dialog').open) $('monitor-remove-dialog').close();
+  for (const id of ['source-list', 'search-list', 'recent-list', 'state', 'pause', 'read-error',
+    'delivery', 'last-poll', 'interval', 'capacity', 'remove-text', 'connection', 'change-note',
+    'status-note', 'sources-note', 'add-note', 'search-note', 'recent-note']) {
+    $('monitor-' + id).replaceChildren();
+  }
+  for (const view of ['add', 'search', 'recent']) $(`monitor-${view}-form`).reset();
+  $('monitor-status-data').hidden = true;
+  $('monitor-capacity').hidden = true;
+}
+
+function showMonitor() {
+  monitor = { data: null, loading: false, stale: true, lookups: {}, removal: null };
+  for (const view of ['search', 'recent']) $(`monitor-${view}-note`).textContent = MONITOR_LOOKUP_HINT[view];
+  showMonitorPanel('status');
+  showState('monitor');
+  $('monitor-title').focus({ preventScroll: true });
+  loadMonitor();
+}
+
+async function callMonitor(body) {
+  const data = await call(MONITOR_PATH, body, undefined, MONITOR_TIMEOUT_MS);
+  if (data?.ok !== true) throw new ApiError(200);
+  return data;
+}
+
+function monitorFailure(error, session) {
+  if (monitor !== session) return null;
+  if (error instanceof ApiError && [401, 403].includes(error.status)) {
+    monitorAllowed = false;
+    const message = error.status === 401 ? errorText(error) : 'Доступ к монитору недоступен.';
+    switchTab('profile');
+    document.querySelector('[data-tab="profile"]').focus({ preventScroll: true });
+    showToast(message);
+    return null;
+  }
+  if (navigator.onLine === false) return 'Нет подключения к интернету.';
+  if (error instanceof ApiError && error.detail) return error.detail;
+  if (error instanceof ApiError && error.status === 429) return 'Слишком много запросов. Подождите и попробуйте снова.';
+  return errorText(error);
+}
+
+function renderMonitorStatus(data) {
+  $('monitor-state').textContent = data.state;
+  $('monitor-pause').textContent = data.pause;
+  $('monitor-pause-row').hidden = !data.pause;
+  $('monitor-read-error').textContent = data.read_error;
+  $('monitor-read-error-row').hidden = !data.read_error;
+  $('monitor-delivery').textContent = data.delivery_state;
+  const poll = data.last_poll;
+  // The worker emits a UTC timestamp without an offset; accept ISO as well.
+  const iso = typeof poll === 'string' && /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d$/.test(poll)
+    ? poll.replace(' ', 'T') + 'Z' : poll;
+  const date = poll ? new Date(iso) : null;
+  $('monitor-last-poll').textContent = date && Number.isFinite(date.getTime())
+    ? date.toLocaleString('ru-RU', { timeZone: 'UTC' }) + ' UTC' : (poll || 'Ещё не было');
+  $('monitor-interval').textContent = `${data.interval} с`;
+  $('monitor-status-data').hidden = false;
+}
+
+function renderMonitorSources(data) {
+  const list = $('monitor-source-list');
+  const focused = list.contains(document.activeElement);
+  list.replaceChildren();
+  $('monitor-capacity').textContent = `${data.sources.length} / ${data.source_limit}`;
+  $('monitor-capacity').setAttribute('aria-label', `Источников: ${data.sources.length} из ${data.source_limit}`);
+  $('monitor-capacity').hidden = false;
+  for (const source of data.sources) {
+    const row = monitorText('li', '');
+    row.append(monitorText('strong', source, 'monitor-mono'));
+    const actions = monitorText('div', '', 'monitor-row-actions');
+    actions.append(monitorAction('Совпадения', () => {
+      $('monitor-recent-input').value = source;
+      showMonitorPanel('recent', true);
+      lookupMonitor('recent');
+    }, { source }), monitorAction('Удалить', (event) => confirmMonitorRemoval(source, event.currentTarget), { source, write: true }));
+    row.append(actions);
+    list.append(row);
+  }
+  if (focused) $('monitor-sources-title').focus({ preventScroll: true });
+}
+
+async function loadMonitor() {
+  const session = monitor;
+  if (!session || session.loading) return;
+  if (navigator.onLine === false) {
+    $('monitor-status-note').textContent = session.data ? 'Статус не обновлён.' : 'Статус пока недоступен.';
+    $('monitor-sources-note').textContent = session.data ? 'Список не обновлён.' : 'Список пока недоступен.';
+    syncMonitorControls();
+    return;
+  }
+  session.loading = true;
+  const statusNote = $('monitor-status-note');
+  const sourcesNote = $('monitor-sources-note');
+  statusNote.textContent = 'Загружаем статус…';
+  sourcesNote.textContent = 'Загружаем источники…';
+  syncMonitorControls();
+  try {
+    const data = await callMonitor();
+    if (monitor !== session) return;
+    if (!Array.isArray(data.sources) || !data.sources.every((source) => typeof source === 'string')
+        || !Number.isInteger(data.source_limit) || !Number.isFinite(data.interval)) throw new ApiError(200);
+    session.data = data;
+    session.stale = false;
+    renderMonitorStatus(data);
+    renderMonitorSources(data);
+    statusNote.textContent = '';
+    sourcesNote.textContent = data.sources.length >= data.source_limit
+      ? 'Достигнут лимит. Удалите источник, чтобы добавить другой.'
+      : data.sources.length ? '' : 'Нет источников. Добавьте группу или публичный пост.';
+  } catch (error) {
+    const message = monitorFailure(error, session);
+    if (!message) return;
+    session.stale = true;
+    statusNote.textContent = (session.data ? 'Статус не обновлён. ' : 'Не удалось загрузить статус. ') + message;
+    sourcesNote.textContent = (session.data ? 'Список устарел. ' : 'Не удалось загрузить источники. ') + message;
+  } finally {
+    if (monitor === session) {
+      session.loading = false;
+      syncMonitorControls();
+    }
+  }
+}
+
+function resetMonitorLookup(view) {
+  if (!monitor) return;
+  delete monitor.lookups[view];
+  $(`monitor-${view}-list`).replaceChildren();
+  $(`monitor-${view}-note`).textContent = MONITOR_LOOKUP_HINT[view];
+  syncMonitorControls();
+}
+
+async function lookupMonitor(view) {
+  const session = monitor;
+  if (!session) return;
+  resetMonitorLookup(view);
+  const input = $(`monitor-${view}-input`).value.trim();
+  const source = view === 'recent' ? monitorSource(input) : null;
+  const note = $(`monitor-${view}-note`);
+  if (view === 'recent' ? !source : input.length < 2 || input.length > 100) {
+    note.textContent = view === 'recent' ? MONITOR_SOURCE_HINT : 'Введите от 2 до 100 символов.';
+    return;
+  }
+  if (navigator.onLine === false) {
+    note.textContent = 'Нет подключения к интернету.';
+    return;
+  }
+  const ticket = {};
+  session.lookups[view] = ticket;
+  const current = () => monitor === session && session.lookups[view] === ticket;
+  note.textContent = view === 'search' ? 'Ищем публичные группы…' : `Проверяем ${source}…`;
+  syncMonitorControls();
+  try {
+    const { items } = await callMonitor(view === 'search' ? { action: view, query: input } : { action: view, source });
+    if (!current()) return;
+    if (!Array.isArray(items)) throw new ApiError(200);
+    const rows = items.map((item) => {
+      const row = document.createElement('li');
+      if (view === 'search') {
+        const handle = monitorHandle(item?.handle);
+        row.append(monitorText('strong', item?.title || handle || 'Группа без названия'));
+        if (handle) {
+          row.append(monitorLink(`https://t.me/${handle.slice(1)}`, handle));
+          row.append(monitorAction('Выбрать для добавления', () => {
+            $('monitor-add-input').value = handle;
+            $('monitor-add-note').textContent = '';
+            showMonitorPanel('sources');
+            $('monitor-add-input').focus();
+          }, { source: handle }));
+        }
+      } else {
+        const link = monitorPost(item?.link);
+        row.append(monitorText('p', item?.text || 'Сообщение без текста'));
+        if (link) row.append(monitorLink(link, 'Открыть в Telegram'));
+      }
+      return row;
+    });
+    $(`monitor-${view}-list`).replaceChildren(...rows);
+    note.textContent = rows.length ? (view === 'search' ? `Найдено групп: ${rows.length}` : `Совпадения для ${source}: ${rows.length}`)
+      : view === 'search' ? 'Групп не найдено. Попробуйте другой запрос.' : `Для ${source} совпадений нет.`;
+  } catch (error) {
+    if (!current()) return;
+    const message = monitorFailure(error, session);
+    if (message) note.textContent = message;
+  } finally {
+    if (current()) {
+      delete session.lookups[view];
+      syncMonitorControls();
+    }
+  }
+}
+
+function confirmMonitorRemoval(source, trigger) {
+  if (!monitor || trigger.disabled) return;
+  monitor.removal = { source, trigger };
+  $('monitor-remove-text').textContent = `Монитор перестанет проверять ${source}.`;
+  $('monitor-remove-dialog').showModal();
+}
+
+async function changeMonitorSource(action, value) {
+  const session = monitor;
+  if (!session || monitorWriting || session.loading || session.stale || navigator.onLine === false) return;
+  const source = monitorSource(value);
+  const note = action === 'add' ? $('monitor-add-note') : $('monitor-change-note');
+  if (!source) {
+    note.textContent = MONITOR_SOURCE_HINT;
+    return;
+  }
+  if (action === 'add' && $('monitor-add-button').disabled) return;
+  monitorWriting = true;
+  $('monitor-change-note').textContent = '';
+  note.textContent = action === 'add' ? 'Добавляем источник…' : 'Удаляем источник…';
+  syncMonitorControls();
+  try {
+    const data = await callMonitor({ action, source });
+    if (monitor !== session) return;
+    note.textContent = data.message || 'Запрос обработан. Проверьте список источников.';
+    if (action === 'add' && data.outcome === 'added' && monitorSource($('monitor-add-input').value) === source) {
+      $('monitor-add-input').value = '';
+    }
+  } catch (error) {
+    const message = monitorFailure(error, session);
+    if (message) note.textContent = `Не удалось подтвердить изменение. ${message} Проверьте список перед повтором.`;
+  } finally {
+    monitorWriting = false;
+    // A write may have reached the server even if the request timed out or the admin left.
+    if (monitor) {
+      monitor.stale = true;
+      loadMonitor();
+    }
+  }
+}
+
+function initMonitor() {
+  $('open-monitor').addEventListener('click', () => switchTab('monitor'));
+  $('monitor-back').addEventListener('click', () => switchTab('profile'));
+  $('monitor-reload').addEventListener('click', loadMonitor);
+  $('monitor-sources-reload').addEventListener('click', loadMonitor);
+  document.querySelectorAll('[data-monitor-view]').forEach((button) => {
+    button.addEventListener('click', () => showMonitorPanel(button.dataset.monitorView, true));
+  });
+  for (const view of ['search', 'recent']) {
+    $(`monitor-${view}-input`).addEventListener('input', () => resetMonitorLookup(view));
+    $(`monitor-${view}-form`).addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!$(`monitor-${view}-button`).disabled) lookupMonitor(view);
+    });
+  }
+  $('monitor-add-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    changeMonitorSource('add', $('monitor-add-input').value);
+  });
+  $('monitor-remove-dialog').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const removal = monitor?.removal;
+    if (!removal) return;
+    monitor.removal = null;
+    $('monitor-remove-dialog').close();
+    if (event.submitter === $('monitor-remove-confirm')) {
+      $('monitor-sources-title').focus({ preventScroll: true });
+      changeMonitorSource('remove', removal.source);
+    } else removal.trigger.focus({ preventScroll: true });
+  });
+  $('monitor-remove-dialog').addEventListener('cancel', () => {
+    if (monitor) monitor.removal = null;
+  });
+  window.addEventListener('offline', syncMonitorControls);
+  window.addEventListener('online', () => {
+    syncMonitorControls();
+    if (!monitorWriting) loadMonitor();
+  });
+}
+
 function switchTab(name) {
+  if (name === 'monitor' && (!monitorAllowed || tab !== 'profile')) return;
   if (name === 'analytics' && !premium) {
     openPremiumModal();
     return;
   }
   if (name === tab) return;
+  const fromMonitor = tab === 'monitor';
+  if (fromMonitor) leaveMonitor();
   haptic();
   ++requestSeq;
   $('feed-list').removeAttribute('aria-busy');
@@ -745,6 +1132,11 @@ function switchTab(name) {
   syncTabs();
   if (name === 'profile') {
     showProfile();
+    if (fromMonitor && monitorAllowed) $('open-monitor').focus();
+    return;
+  }
+  if (name === 'monitor') {
+    showMonitor();
     return;
   }
   if (name === 'analytics') {
@@ -998,6 +1390,7 @@ async function start() {
   try {
     const auth = await call('/api/auth', { initData });
     profile = auth.profile || null;
+    monitorAllowed = profile?.can_manage_monitor === true;
     onboardingOptions = auth.options || null;
     renderPremium(profile && profile.is_premium);
   } catch (error) {
@@ -1019,10 +1412,12 @@ document.addEventListener('DOMContentLoaded', () => {
     app.expand();
     if (typeof app.onEvent === 'function') app.onEvent('themeChanged', onSystemThemeChange);
   }
+  initMonitor();
   function refreshView() {
     if (!onboardingShown) return start();
     if (tab === 'profile') return showProfile();
     if (tab === 'analytics') return showAnalytics();
+    if (tab === 'monitor') return loadMonitor();
     showState('loading');
     return loadList();
   }

@@ -13,6 +13,9 @@ venv/
 # local data
 *.db
 *.sqlite3
+*.session
+*.session-*
+*.session.*
 
 # клон публичного репозитория шторки (GitHub Pages): живёт рядом, не часть проекта
 omsk-job-hunt-web/

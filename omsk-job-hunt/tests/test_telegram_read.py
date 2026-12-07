@@ -1,3 +1,4 @@
+import asyncio
 import codecs
 import csv
 import sys
@@ -219,3 +220,92 @@ def test_credentials_are_required_before_client(offline, monkeypatch, capsys):
     assert telegram_read.main(["--chat", "@jobs"]) == 1
     assert "TELEGRAM_API_HASH" in capsys.readouterr().err
     assert not offline.calls
+
+
+
+class StopWatch(Exception):
+    pass
+
+
+def watch_args(*extra):
+    return telegram_read.parse_args(["--chat", "@jobs", "--phrase", "ищу работу", "--watch", *extra])
+
+
+def test_watch_alerts_only_new_hot_leads_after_first_pass(offline, monkeypatch):
+    offline.entities["@jobs"] = Channel(11, "Jobs")
+    offline.messages[11, None] = [message(11, 42, "ищу работу удаленка")]
+    sent, polls = [], []
+
+    async def fake_sleep(seconds):
+        polls.append(seconds)
+        if len(polls) == 1:
+            offline.messages[11, None][:0] = [message(11, 44, "Ищу РАБОТУ срочно"), message(11, 43, "обычный пост")]
+        else:
+            raise StopWatch
+
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    monkeypatch.setenv("ADMIN_ID", "1318155081")
+    with pytest.raises(StopWatch):
+        asyncio.run(telegram_read.watch(watch_args("--interval", "20"), telegram_read.session_path(),
+                                        123, "test-hash", sent.append, sleep=fake_sleep))
+    assert polls == [20, 20]
+    assert [row[1] for row in sent] == ["https://t.me/jobs/44"]
+    assert telegram_read.alert_text(sent[0]).startswith("HOT LEAD\nhttps://t.me/jobs/44")
+    assert offline.calls.count(("read", 11, 100, None)) == 2
+    assert offline.calls[-1] == "disconnect"
+
+
+def test_watch_survives_bot_failure_without_leaking_error(offline, monkeypatch, capsys):
+    offline.entities["@jobs"] = Channel(11, "Jobs")
+    offline.messages[11, None] = [message(11, 42, "ищу работу")]
+    polls = []
+
+    async def fake_sleep(seconds):
+        polls.append(seconds)
+        if len(polls) == 1:
+            offline.messages[11, None][:0] = [message(11, 43, "ищу работу снова")]
+        else:
+            raise StopWatch
+
+    def broken(row):
+        raise OSError("token=secret")
+
+    monkeypatch.setenv("BOT_TOKEN", "t")
+    monkeypatch.setenv("ADMIN_ID", "1318155081")
+    with pytest.raises(StopWatch):
+        asyncio.run(telegram_read.watch(watch_args(), telegram_read.session_path(), 123, "h", broken,
+                                        sleep=fake_sleep))
+    err = capsys.readouterr().err
+    assert "OSError" in err and "secret" not in err
+
+
+def test_watch_stops_on_flood_wait(offline, monkeypatch, capsys):
+    offline.entities["@jobs"] = Channel(11, "Jobs")
+    offline.messages[11, None] = [FloodWaitError()]
+
+    async def no_sleep(seconds):
+        raise AssertionError("must not sleep after a flood wait")
+
+    assert asyncio.run(telegram_read.watch(watch_args(), telegram_read.session_path(), 123, "h",
+                                           lambda row: None, sleep=no_sleep)) == 1
+    assert offline.calls[-1] == "disconnect"
+    assert "Wait 43 seconds" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("args", [
+    ["--chat", "@jobs", "--watch"],
+    ["--chat", "@jobs", "--phrase", "ищу", "--watch", "--csv", "x.csv"],
+    ["--chat", "@jobs", "--phrase", "ищу", "--interval", "5"],
+    ["--chat", "@jobs", "--phrase", "ищу", "--watch", "--interval", "3601"],
+])
+def test_watch_argument_rules(args):
+    with pytest.raises(SystemExit) as exc:
+        telegram_read.parse_args(args)
+    assert exc.value.code == 2
+
+
+def test_notifier_requires_bot_settings(monkeypatch):
+    monkeypatch.delenv("BOT_TOKEN", raising=False)
+    monkeypatch.delenv("ADMIN_ID", raising=False)
+    with pytest.raises(ValueError, match="BOT_TOKEN"):
+        telegram_read.bot_notifier()

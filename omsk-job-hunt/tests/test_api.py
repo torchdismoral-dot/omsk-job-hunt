@@ -4,12 +4,16 @@ import hmac
 import json
 import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import urlencode
 
 import pytest
 from aiohttp import ClientError, web
 from aiohttp.test_utils import TestClient, TestServer
+from telethon.errors import FloodWaitError
 
+from jobhunt.bot.monitor import MonitorService
 from jobhunt.config import Settings
 from jobhunt.db import DB, UserSettings
 from jobhunt.normalize import Vacancy
@@ -75,9 +79,12 @@ def make_db(tmp_path, vacancies=(), prefs=None):
     return str(path)
 
 
-def run_api(db_path, scenario, token=TOKEN, settings=None):
+def run_api(db_path, scenario, token=TOKEN, settings=None, monitor_service=None):
     async def go():
-        app = create_app(api=ApiDeps(bot_token=token, settings=settings or Settings(), db_path=db_path))
+        app = create_app(api=ApiDeps(
+            bot_token=token, settings=settings or Settings(), db_path=db_path,
+            monitor_service=monitor_service,
+        ))
         async with TestClient(TestServer(app)) as client:
             return await scenario(client)
 
@@ -155,8 +162,98 @@ def test_auth_for_new_user_is_unregistered(tmp_path):
     status, body = run_api(db_path, scenario)
     assert status == 200
     assert body["profile"] == {
-        "user_id": USER_ID, "registered": False, "is_premium": False, "onboarded": False,
+        "user_id": USER_ID, "registered": False, "is_premium": False,
+        "onboarded": False, "can_manage_monitor": False,
     }
+
+
+MONITOR_PATH = "/api/admin/monitor"
+
+
+def test_admin_monitor_auth_and_profile(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=7, is_premium=True))
+
+    async def scenario(client):
+        for user, allowed in ((USER_ID, True), (7, False)):
+            raw = init_data(user_id=user)
+            response = await client.post("/api/auth", json={"initData": raw})
+            assert (await response.json())["profile"]["can_manage_monitor"] is allowed
+        for headers, expected in (
+            ({}, 401),
+            ({"Authorization": f"tma {init_data(token='999:OTHER')}"}, 401),
+            ({"Authorization": f"tma {init_data(auth_date=1)}"}, 401),
+            ({"Authorization": f"tma {init_data(user_id=7)}"}, 403),
+            ({"Authorization": f"tma {init_data()}"}, 503),
+        ):
+            for method in ("GET", "POST"):
+                response = await client.request(method, MONITOR_PATH, headers=headers)
+                assert response.status == expected
+                assert set(await response.json()) == {"error"}
+
+    run_api(db_path, scenario, settings=Settings(admin_id=USER_ID))
+
+
+def test_admin_monitor_actions_share_chat_state(tmp_path):
+    db_path = make_db(tmp_path)
+    service = MonitorService(db_path)
+    service.reader = SimpleNamespace(
+        search=AsyncMock(return_value=[("Работа Омск", "omsk_jobs")]),
+        resolve=AsyncMock(return_value=SimpleNamespace(peer_id=123)),
+        messages=AsyncMock(return_value=[
+            SimpleNamespace(id=2, text="Не ищу работу", link="https://t.me/omsk_jobs/2"),
+            SimpleNamespace(id=1, text="Ищу  работу", link="https://t.me/omsk_jobs/1"),
+        ]),
+    )
+
+    async def scenario(client):
+        headers = {"Authorization": f"tma {init_data()}"}
+
+        async def post(payload, status=200):
+            response = await client.post(MONITOR_PATH, headers=headers, json=payload)
+            assert response.status == status
+            return await response.json()
+
+        for payload in ([], {"action": []}, {"action": "search", "query": "x"},
+                        {"action": "add", "source": 123}, {"action": "recent", "source": "invalid"}):
+            assert set(await post(payload, 400)) == {"error"}
+        invalid_json = await client.post(MONITOR_PATH, headers=headers, data="{")
+        assert invalid_json.status == 400
+        service.reader.resolve.assert_not_awaited()
+        service.reader.search.assert_not_awaited()
+
+        assert await post({"action": "search", "query": " работа "}) == {
+            "ok": True, "items": [{"title": "Работа Омск", "handle": "omsk_jobs"}],
+        }
+        service.reader.search.assert_awaited_once_with("работа", 10)
+        assert set(await post({"action": "search", "query": "работа"}, 503)) == {"error"}
+        assert await post({"action": "recent", "source": "@omsk_jobs"}) == {
+            "ok": True, "items": [{"text": "Ищу работу", "link": "https://t.me/omsk_jobs/1"}],
+        }
+        source = "@OMSK_jobs"
+        added = await post({"action": "add", "source": source})
+        assert set(added) == {"ok", "outcome", "message"}
+        assert added["ok"] is True and added["outcome"] == "added"
+        assert await service.command("list") == "@omsk_jobs"
+        assert (await post({"action": "add", "source": source}))["outcome"] == "exists"
+        service.search_after = 0
+        service.reader.search.side_effect = FloodWaitError(request=None, capture=120)
+        assert "Пауза" in (await post({"action": "search", "query": "работа"}, 503))["error"]
+        assert "Пауза" in await service.command("status")
+        response = await client.get(MONITOR_PATH, headers=headers)
+        status = await response.json()
+        assert response.status == 200 and "Пауза" in status.pop("pause")
+        assert status == {
+            "ok": True, "state": service.state, "read_error": "",
+            "delivery_state": service.delivery_state, "last_poll": None,
+            "interval": 60, "source_limit": 10, "sources": ["@omsk_jobs"],
+        }
+        service.reader = None
+        assert set(await post({"action": "recent", "source": source}, 503)) == {"error"}
+        assert (await post({"action": "remove", "source": source}))["outcome"] == "removed"
+        assert (await post({"action": "remove", "source": source}))["outcome"] == "not_found"
+        assert (await (await client.get(MONITOR_PATH, headers=headers)).json())["sources"] == []
+
+    run_api(db_path, scenario, settings=Settings(admin_id=USER_ID), monitor_service=service)
 
 
 def test_auth_rejects_invalid_signature(tmp_path):

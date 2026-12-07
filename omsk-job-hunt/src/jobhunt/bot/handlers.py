@@ -14,6 +14,7 @@ from .donations import build_donate_router
 from .feed import send_slice
 from .help import build_help_router
 from .keyboards import MODE_LABELS, main_menu_keyboard
+from .monitor import MonitorService, build_monitor_router
 from .onboarding import build_onboarding_router
 from .referrals import build_referral_router
 from .webapp import build_webapp_router
@@ -21,10 +22,17 @@ from .webapp import build_webapp_router
 log = logging.getLogger(__name__)
 
 
-def build_router(settings: Settings, db_path: str) -> Router:
+def build_router(
+    settings: Settings, db_path: str, monitor_service: MonitorService | None = None
+) -> Router:
     router = Router()
-    # Первым: команда админа не должна попасть в FSM-перехват онбординга
+    # Команды админа не должны попасть в FSM-перехват онбординга.
     router.include_router(build_admin_router(settings, db_path))
+    if settings.admin_id is not None:
+        if monitor_service is None:
+            # Офлайн-команды доступны и без фонового опроса.
+            monitor_service = MonitorService(db_path)
+        router.include_router(build_monitor_router(settings, monitor_service))
     router.include_router(build_onboarding_router(settings, db_path))
     router.include_router(build_webapp_router(settings, db_path))
     router.include_router(build_donate_router(settings, db_path))

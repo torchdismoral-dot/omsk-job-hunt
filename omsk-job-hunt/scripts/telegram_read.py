@@ -4,54 +4,46 @@
 import argparse
 import asyncio
 import csv
+import json
 import os
 import re
 import sys
+import urllib.request
 from contextlib import nullcontext
-from dataclasses import dataclass
 from datetime import timezone
 from pathlib import Path
 
 
-HANDLE = r"[A-Za-z][A-Za-z0-9_]{0,31}"
-CHAT_RE = re.compile(rf"@({HANDLE})")
-POST_RE = re.compile(rf"https://t\.me/({HANDLE})/([1-9][0-9]{{0,9}})", re.IGNORECASE | re.ASCII)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+# Support both direct execution and python -m scripts.telegram_read from the checkout.
+if str(PROJECT_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from jobhunt.telegram_reader import (  # noqa: E402
+    Source,
+    SourceError,
+    iter_source_messages,
+    normalize,
+    parse_chat_source,
+    parse_comment_source,
+)
+
+
 FIELDS = ("source", "link", "display_name", "time_utc", "mark", "text")
 
 
-@dataclass(frozen=True)
-class Source:
-    handle: str
-    post_id: int | None = None
-
-    @property
-    def label(self):
-        if self.post_id is None:
-            return f"@{self.handle}"
-        return f"https://t.me/{self.handle}/{self.post_id}"
-
-
-class SourceError(Exception):
-    """The requested source cannot be read as public Telegram content."""
-
-
 def chat_source(value):
-    match = CHAT_RE.fullmatch(value)
-    if not match:
-        raise argparse.ArgumentTypeError("expected a public @handle")
-    return Source(match[1].lower())
+    try:
+        return parse_chat_source(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def comment_source(value):
-    match = POST_RE.fullmatch(value)
-    if not match or int(match[2]) > 2**31 - 1:
-        raise argparse.ArgumentTypeError("expected a public post URL: https://t.me/handle/123")
-    return Source(match[1].lower(), int(match[2]))
-
-
-def normalize(text):
-    return " ".join(text.casefold().replace("ё", "е").split())
+    try:
+        return parse_comment_source(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def phrase_arg(value):
@@ -70,6 +62,16 @@ def limit_arg(value):
     return limit
 
 
+def interval_arg(value):
+    try:
+        seconds = int(value)
+    except ValueError:
+        seconds = 0
+    if not 20 <= seconds <= 3600:
+        raise argparse.ArgumentTypeError("interval must be an integer from 20 to 3600 seconds")
+    return seconds
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chat", action="append", dest="sources", type=chat_source,
@@ -82,9 +84,18 @@ def parse_args(argv):
                         help="messages to scan per source (default: 100; max: 1000)")
     parser.add_argument("--csv", type=Path, metavar="PATH",
                         help="write to a new UTF-8 CSV file instead of the console")
+    parser.add_argument("--watch", action="store_true",
+                        help="keep polling the sources and send new HOT LEAD matches to the bot")
+    parser.add_argument("--interval", type=interval_arg, default=60, metavar="SECONDS",
+                        help="pause between polls in --watch mode (default: 60; min: 20)")
     args = parser.parse_args(argv)
     if not args.sources:
         parser.error("provide at least one --chat or --comments source")
+    if args.watch:
+        if not args.phrase:
+            parser.error("--watch needs at least one --phrase")
+        if args.csv:
+            parser.error("--watch prints and sends matches; do not combine it with --csv")
     return args
 
 
@@ -111,44 +122,11 @@ def session_path():
     return path
 
 
-def public_handle(entity, types, *, group_only=False):
-    if (not isinstance(entity, types.Channel) or entity.min
-            or not (entity.megagroup or (entity.broadcast and not group_only))):
-        return None
-    usernames = [entity.username, *(u.username for u in entity.usernames or () if u.active)]
-    return next((u.lower() for u in usernames if u and re.fullmatch(HANDLE, u)), None)
-
-
 async def read_source(client, source, limit, phrases, types, get_full_channel):
-    channel = await client.get_entity(f"@{source.handle}")
-    handle = public_handle(channel, types)
-    if handle is None:
-        raise SourceError("not an accessible public channel or supergroup")
-
-    expected_peer = channel.id
-    options = {"limit": limit}
-    if source.post_id is not None:
-        if not channel.broadcast:
-            raise SourceError("comments require a post in a public broadcast channel")
-        full = await client(get_full_channel(channel))
-        linked_id = full.full_chat.linked_chat_id
-        if not any(chat.id == linked_id and public_handle(chat, types, group_only=True)
-                   for chat in full.chats):
-            raise SourceError("the post's linked discussion is not a public supergroup")
-        expected_peer = linked_id
-        options["reply_to"] = source.post_id
-
-    async for message in client.iter_messages(channel, **options):
-        text = message.message
-        peer = message.peer_id
-        if not text or not isinstance(peer, types.PeerChannel) or peer.channel_id != expected_peer:
+    async for message, link in iter_source_messages(client, source, limit, types, get_full_channel):
+        text = getattr(message, "message", None)
+        if not text:
             continue
-        link = ""
-        if message.id > 0:
-            if source.post_id is None:
-                link = f"https://t.me/{handle}/{message.id}"
-            else:
-                link = f"https://t.me/{handle}/{source.post_id}?comment={message.id}"
         # Use the sender already attached to this public message; never fetch a profile.
         sender = message.sender
         name = (getattr(sender, "title", None) or " ".join(
@@ -182,12 +160,98 @@ def print_row(row):
     print(console_safe(text, multiline=True), end="\n\n")
 
 
-async def collect(args, path, api_id, api_hash, write_row):
-    from telethon import TelegramClient, errors, functions, types
+ALERT_TEXT_LIMIT = 3500
+SEEN_LIMIT = 5000
+
+
+def new_client(path, api_id, api_hash):
+    from telethon import TelegramClient
 
     client = TelegramClient(str(path), api_id, api_hash, flood_sleep_threshold=0, receive_updates=False)
     # Keep only auth/session state on disk, not Telethon's default entity cache (which can include phones).
     client.session.save_entities = False
+    return client
+
+
+def bot_notifier():
+    token = os.environ.get("BOT_TOKEN", "").strip()
+    chat_id = os.environ.get("ADMIN_ID", "").strip()
+    if not token or not re.fullmatch(r"[0-9]{1,15}", chat_id):
+        raise ValueError("Set BOT_TOKEN and ADMIN_ID to send matches to the bot.")
+
+    def notify(row):
+        body = json.dumps({"chat_id": int(chat_id), "text": alert_text(row),
+                           "disable_web_page_preview": True}).encode("utf-8")
+        request = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=body,
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=15) as response:
+            if not json.load(response).get("ok"):
+                raise OSError("Bot API rejected the message")
+
+    return notify
+
+
+def alert_text(row):
+    source, link, name, time, _mark, text = row
+    where = link or f"{source} (без прямой ссылки)"
+    meta = " | ".join(value for value in (time, name) if value)
+    return "\n".join(part for part in ("HOT LEAD", where, meta, text[:ALERT_TEXT_LIMIT]) if part)
+
+
+def row_key(source, row):
+    link, text = row[1], row[5]
+    return link or f"{source}\n{text}"
+
+
+async def watch(args, path, api_id, api_hash, notify, sleep=None):
+    from telethon import errors, functions, types
+
+    sleep = sleep or asyncio.sleep
+    client = new_client(path, api_id, api_hash)
+    seen = {}
+    first_pass = True
+    try:
+        await client.start()
+        while True:
+            for source in args.sources:
+                try:
+                    async for row in read_source(client, source, args.limit, args.phrase, types,
+                                                 functions.channels.GetFullChannelRequest):
+                        key = row_key(source.label, row)
+                        if key in seen:
+                            continue
+                        seen[key] = None
+                        if row[4] and not first_pass:
+                            try:
+                                await asyncio.to_thread(notify, row)
+                            except (OSError, ValueError) as exc:
+                                print(f"Не удалось отправить совпадение боту ({type(exc).__name__}).",
+                                      file=sys.stderr)
+                except errors.FloodError:
+                    raise
+                except (SourceError, ValueError, errors.RPCError) as exc:
+                    reason = str(exc) if isinstance(exc, SourceError) else type(exc).__name__
+                    print(f"{source.label}: cannot read source ({reason}).", file=sys.stderr)
+            while len(seen) > SEEN_LIMIT:
+                del seen[next(iter(seen))]
+            first_pass = False
+            await sleep(args.interval)
+    except errors.FloodError as exc:
+        seconds = getattr(exc, "seconds", None)
+        retry = f"Wait {seconds} seconds before retrying." if seconds is not None else "Try again later."
+        print(f"Telegram rate limit ({type(exc).__name__}): stopped. {retry}", file=sys.stderr)
+        return 1
+    except errors.RPCError as exc:
+        print(f"Telegram request failed ({type(exc).__name__}).", file=sys.stderr)
+        return 1
+    finally:
+        await client.disconnect()
+
+
+async def collect(args, path, api_id, api_hash, write_row):
+    from telethon import errors, functions, types
+
+    client = new_client(path, api_id, api_hash)
     failed = False
     try:
         await client.start()
@@ -226,6 +290,8 @@ def main(argv=None):
                   file=sys.stderr)
             return 1
         path = session_path()
+        if args.watch:
+            return asyncio.run(watch(args, path, api_id, api_hash, bot_notifier()))
         with (args.csv.open("x", encoding="utf-8-sig", newline="") if args.csv else nullcontext()) as file:
             if file is None:
                 write_row = print_row

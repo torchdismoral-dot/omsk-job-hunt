@@ -63,6 +63,20 @@ CREATE TABLE IF NOT EXISTS manual_replies (
 );
 CREATE INDEX IF NOT EXISTS manual_replies_daily ON manual_replies (admin_id, omsk_day);
 
+CREATE TABLE IF NOT EXISTS monitor_sources (
+  activation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  label         TEXT NOT NULL UNIQUE,
+  peer_id       INTEGER NOT NULL,
+  post_id       INTEGER,
+  cursor        INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS monitor_alerts (
+  peer_id    INTEGER NOT NULL,
+  message_id INTEGER NOT NULL,
+  PRIMARY KEY (peer_id, message_id)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS user_settings (
   user_id        INTEGER PRIMARY KEY,
   city           TEXT,
@@ -359,6 +373,63 @@ class DB:
                 (admin_id, _omsk_day(now), target),
             ).rowcount == 1
             return inserted, self.count_manual_replies(admin_id, now=now)
+
+    def monitor_sources(self) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            """SELECT label, peer_id, post_id, cursor, activation_id
+               FROM monitor_sources ORDER BY activation_id"""
+        ).fetchall()
+
+    def monitor_add(
+        self, label: str, peer_id: int, post_id: int | None, cursor: int, limit: int
+    ) -> str:
+        with self.conn:
+            # Serialize the duplicate and capacity checks with the insert.
+            self.conn.execute("BEGIN IMMEDIATE")
+            exists = self.conn.execute(
+                """SELECT 1 FROM monitor_sources
+                   WHERE label = ? OR (peer_id = ? AND post_id IS ?)""",
+                (label, peer_id, post_id),
+            ).fetchone()
+            if exists is not None:
+                return "exists"
+            if self.conn.execute("SELECT COUNT(*) FROM monitor_sources").fetchone()[0] >= limit:
+                return "full"
+            self.conn.execute(
+                "INSERT INTO monitor_sources (label, peer_id, post_id, cursor) VALUES (?, ?, ?, ?)",
+                (label, peer_id, post_id, cursor),
+            )
+            return "added"
+
+    def monitor_remove(self, label: str) -> bool:
+        with self.conn:
+            return self.conn.execute(
+                "DELETE FROM monitor_sources WHERE label = ?", (label,)
+            ).rowcount == 1
+
+    def monitor_active(self, activation_id: int) -> bool:
+        return self.conn.execute(
+            "SELECT 1 FROM monitor_sources WHERE activation_id = ?", (activation_id,)
+        ).fetchone() is not None
+
+    def monitor_advance(
+        self, activation_id: int, peer_id: int, message_id: int, matched: bool
+    ) -> bool:
+        """Advance the active source and return whether this call claimed the alert."""
+        with self.conn:
+            advanced = self.conn.execute(
+                """UPDATE monitor_sources SET cursor = ?
+                   WHERE activation_id = ? AND peer_id = ? AND cursor < ?""",
+                (message_id, activation_id, peer_id, message_id),
+            ).rowcount == 1
+            if not advanced or not matched:
+                return False
+            # Retain exact claims: a future overlapping source can start at any cursor.
+            return self.conn.execute(
+                """INSERT INTO monitor_alerts (peer_id, message_id) VALUES (?, ?)
+                   ON CONFLICT (peer_id, message_id) DO NOTHING""",
+                (peer_id, message_id),
+            ).rowcount == 1
 
     def set_digest_enabled(self, user_id: int, enabled: bool) -> None:
         self.conn.execute(

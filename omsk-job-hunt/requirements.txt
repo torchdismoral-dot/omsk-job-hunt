@@ -10,3 +10,5 @@ apscheduler>=3.10,<4
 aiohttp>=3.9,<4
 # Без tzdata в slim-образах Linux не резолвится TZ=Asia/Omsk и планировщик живёт в UTC
 tzdata>=2024.1
+# Чтение публичных источников Telegram; версия совпадает с локальным ридером.
+Telethon==1.46.0

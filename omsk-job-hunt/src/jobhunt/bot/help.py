@@ -22,6 +22,7 @@ ADMIN_COMMANDS = (
     ("refresh", "собрать вакансии сейчас"),
     ("stats", "статистика базы"),
     ("reply", "подготовить и отметить ручной отклик"),
+    ("monitor", "мониторинг Telegram: search, add, remove, recent, list, status"),
 )
 
 
