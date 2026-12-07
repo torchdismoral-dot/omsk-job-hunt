@@ -179,9 +179,10 @@ function buildDirectCard(item) {
   salary.textContent = salaryText || 'Зарплата не указана';
   salary.classList.toggle('is-unspecified', !salaryText);
   const date = card.querySelector('[data-date]');
-  date.textContent = formatDate(item.published_at);
+  const publishedAt = typeof item.published_at === 'string' ? item.published_at : '';
+  date.textContent = formatDate(publishedAt);
   date.hidden = !date.textContent;
-  if (!date.hidden) date.dateTime = item.published_at.slice(0, 10);
+  if (!date.hidden) date.dateTime = publishedAt.slice(0, 10);
 
   const href = directContactUrl(item.contact);
   if (!href) return card;
