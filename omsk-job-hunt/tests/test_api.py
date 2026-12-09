@@ -1045,8 +1045,13 @@ def test_cover_letter_returns_template_on_provider_failure(tmp_path, monkeypatch
         async def __aexit__(self, *exc):
             pass
 
+        status = 200
+
         def raise_for_status(self):
             pass
+
+        async def text(self):
+            return ""
 
         async def json(self):
             if isinstance(result, Exception):

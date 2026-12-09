@@ -13,6 +13,7 @@ log = logging.getLogger(__name__)
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 OPENAI_MODEL = "gpt-4o-mini"
 YANDEX_URL = "https://llm.api.cloud.yandex.net/foundationModels/v1/completion"
+YANDEX_MODEL = "yandexgpt-5-lite/latest"
 LLM_TIMEOUT_SECONDS = 30
 DESCRIPTION_CHARS = 3000
 PROMPT_TEMPLATE = (
@@ -69,7 +70,7 @@ async def _openai(session: aiohttp.ClientSession, api_key: str, prompt: str) -> 
 
 async def _yandex(session: aiohttp.ClientSession, api_key: str, folder_id: str, prompt: str) -> object:
     payload = {
-        "modelUri": f"gpt://{folder_id}/yandexgpt-lite",
+        "modelUri": f"gpt://{folder_id}/{YANDEX_MODEL}",
         "completionOptions": {"temperature": 0.6, "maxTokens": "800"},
         "messages": [
             {"role": "system", "text": SYSTEM_PROMPT},
@@ -78,7 +79,10 @@ async def _yandex(session: aiohttp.ClientSession, api_key: str, folder_id: str, 
     }
     headers = {"Authorization": f"Api-Key {api_key}"}
     async with session.post(YANDEX_URL, json=payload, headers=headers) as response:
-        response.raise_for_status()
+        if response.status >= 400:
+            body = await response.text()
+            log.warning("YandexGPT HTTP %s, ответ: %s", response.status, body[:500])
+            raise ValueError(f"YandexGPT HTTP {response.status}: {body[:300]}")
         data = await response.json()
     return data["result"]["alternatives"][0]["message"]["text"]
 
