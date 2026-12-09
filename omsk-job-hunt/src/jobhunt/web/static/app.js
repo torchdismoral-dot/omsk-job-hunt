@@ -29,7 +29,7 @@ let toastTimer = 0;
 let profile = null;
 let onboardingOptions = null;
 let onboardingShown = false;
-const filters = { spheres: new Set(), remote: null, minSalary: null };
+const filters = { spheres: new Set(), remote: null, minSalary: null, location: null, stopWords: null };
 
 class ApiError extends Error {
   constructor(status) {
@@ -496,7 +496,8 @@ function renderApplications(items) {
 }
 
 function hasActiveFilters() {
-  return filters.spheres.size > 0 || filters.remote !== null || filters.minSalary !== null;
+  return filters.spheres.size > 0 || filters.remote !== null || filters.minSalary !== null
+    || filters.location !== null || filters.stopWords !== null;
 }
 
 function loadPath(listTab) {
@@ -511,6 +512,8 @@ function feedPath(listTab = tab) {
   if (filters.spheres.size) params.set('sphere', [...filters.spheres].join(','));
   if (filters.remote !== null) params.set('remote', String(filters.remote));
   if (filters.minSalary !== null) params.set('min_salary', String(filters.minSalary));
+  if (filters.location !== null) params.set('location', filters.location);
+  if (filters.stopWords !== null) params.set('stop_word', filters.stopWords.join(','));
   const query = params.toString();
   return '/api/vacancies' + (query ? '?' + query : '');
 }
@@ -615,6 +618,7 @@ function showProfile() {
   showState('profile');
   loadReferrals();
   loadCandidate();
+  loadSavedSearches();
   syncThemeSwitch();
 }
 
@@ -1465,6 +1469,8 @@ function resetFilters(opts) {
   filters.spheres.clear();
   filters.remote = null;
   filters.minSalary = null;
+  filters.location = null;
+  filters.stopWords = null;
   if (options) syncFilterBar();
   if (!(opts && opts.silent)) loadList();
 }
@@ -1677,6 +1683,107 @@ async function saveOnboarding() {
   closeOnboarding();
 }
 
+const SAVED_NAME_LIMIT = 60;
+let savedSearches = [];
+
+function savedFilterSpheres(list) {
+  return (list || []).filter((key) => (options?.spheres || []).some((item) => item.key === key));
+}
+
+function renderSavedSearches(items) {
+  const list = $('saved-list');
+  list.replaceChildren();
+  items.forEach((item) => {
+    const row = document.createElement('li');
+    row.className = 'flex items-center gap-2';
+    const name = document.createElement('span');
+    name.className = 'min-w-0 flex-1 truncate text-[15px] font-semibold';
+    name.textContent = item.name;
+    const show = document.createElement('button');
+    show.type = 'button';
+    show.className = 'shrink-0 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white dark:bg-white dark:text-ink';
+    show.textContent = 'Показать';
+    show.addEventListener('click', () => applySavedSearch(item));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'shrink-0 rounded-xl px-3 py-2 text-xs font-bold text-rose-600 dark:text-rose-400';
+    remove.textContent = 'Удалить';
+    remove.addEventListener('click', () => removeSavedSearch(item));
+    row.append(name, show, remove);
+    list.append(row);
+  });
+  list.hidden = items.length === 0;
+  $('saved-empty').hidden = items.length > 0;
+}
+
+async function loadSavedSearches() {
+  try {
+    const data = await call('/api/saved_searches');
+    savedSearches = data.items;
+    renderSavedSearches(savedSearches);
+  } catch (error) {
+    savedSearches = [];
+    renderSavedSearches([]);
+  }
+}
+
+function applySavedSearch(item) {
+  const f = item.filters;
+  filters.spheres = new Set(savedFilterSpheres(f.spheres));
+  filters.remote = null;
+  filters.minSalary = f.min_salary ?? null;
+  filters.location = f.location || null;
+  filters.stopWords = f.stop_words?.length ? [...f.stop_words] : null;
+  if (options) syncFilterBar();
+  haptic();
+  switchTab('feed');
+  if (tab === 'feed') loadList();
+}
+
+async function removeSavedSearch(item) {
+  if (!window.confirm(`Удалить подборку «${item.name}»?`)) return;
+  try {
+    await call(`/api/saved_searches/${item.id}`, undefined, 'DELETE');
+    await loadSavedSearches();
+    showToast('Подборка удалена');
+  } catch (error) {
+    $('saved-error').textContent = errorText(error);
+    $('saved-error').hidden = false;
+  }
+}
+
+async function saveCurrentSearch() {
+  const error = $('saved-error');
+  error.hidden = true;
+  const name = (window.prompt('Как назвать подборку? Например: «Удалёнка IT»', '') || '').trim();
+  if (!name) return;
+  if (name.length > SAVED_NAME_LIMIT) {
+    error.textContent = `Название не длиннее ${SAVED_NAME_LIMIT} символов.`;
+    error.hidden = false;
+    return;
+  }
+  const body = {
+    name,
+    filters_json: {
+      location: !profile?.city ? 'remote' : profile.remote ? 'all' : 'omsk',
+      spheres: [...(profile?.job_types || [])],
+      stop_words: [...(profile?.stop_words || [])],
+      min_salary: profile?.min_salary ?? null,
+    },
+  };
+  try {
+    await call('/api/saved_searches', body, 'POST');
+    await loadSavedSearches();
+    haptic();
+    showToast('Подборка сохранена');
+  } catch (failure) {
+    error.textContent = failure instanceof ApiError && failure.status === 409
+      ? 'Лимит подборок. Удали одну из списка.'
+      : errorText(failure);
+    error.hidden = false;
+  }
+}
+
 function renderSettingsSummary() {
   if (!profile || !profile.registered) {
     $('settings-summary').textContent = 'Настройки еще не заданы.';
@@ -1766,6 +1873,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('premium-buy').addEventListener('click', buyPremium);
   $('profile-form').addEventListener('submit', saveCandidate);
+  $('saved-save').addEventListener('click', saveCurrentSearch);
   $('profile-modal-go').addEventListener('click', goToProfileFromModal);
   $('profile-modal-close').addEventListener('click', closeProfileModal);
   $('profile-modal').addEventListener('click', (event) => {

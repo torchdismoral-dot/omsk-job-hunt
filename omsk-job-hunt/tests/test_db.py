@@ -890,3 +890,30 @@ def test_old_vacancies_table_gets_active_column(tmp_path):
         assert [v.key for v in db.all()] == ["superjob:9"]
     finally:
         db.close()
+
+
+def test_saved_searches_are_isolated_per_user(tmp_path):
+    db = DB(tmp_path / "jobhunt.db")
+    first = db.add_saved_search(1, "Удалёнка", '{"remote": true}')
+    db.add_saved_search(2, "Офис", '{"remote": false}')
+
+    assert [row["name"] for row in db.saved_searches(1)] == ["Удалёнка"]
+    assert [row["name"] for row in db.saved_searches(2)] == ["Офис"]
+    assert db.remove_saved_search(2, first) is False
+    assert [row["name"] for row in db.saved_searches(1)] == ["Удалёнка"]
+    assert db.remove_saved_search(1, first) is True
+    assert db.saved_searches(1) == []
+    db.close()
+
+
+def test_saved_searches_table_added_to_existing_database(tmp_path):
+    path = tmp_path / "jobhunt.db"
+    legacy = sqlite3.connect(path)
+    legacy.execute("CREATE TABLE user_settings (user_id INTEGER PRIMARY KEY)")
+    legacy.commit()
+    legacy.close()
+
+    db = DB(path)
+    search_id = db.add_saved_search(5, "Тест", "{}")
+    assert db.saved_searches(5)[0]["id"] == search_id
+    db.close()

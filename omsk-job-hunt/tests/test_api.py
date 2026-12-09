@@ -623,7 +623,7 @@ def test_vacancies_without_params_behave_as_before(tmp_path):
     status, body = fetch(db_path)
     assert status == 200
     assert sorted(titles(body)) == ["Кассир", "Оператор чата", "Программист Python"]
-    assert body["filters"] == {"spheres": [], "remote": None, "min_salary": None}
+    assert body["filters"] == {"spheres": [], "remote": None, "min_salary": None, "location": None, "stop_words": []}
 
 
 def test_vacancies_filter_by_sphere(tmp_path):
@@ -1474,3 +1474,125 @@ def test_cover_letter_prompt_without_profile_is_unchanged():
     assert cover_letter.build_prompt(source) == cover_letter.PROMPT_TEMPLATE.format(
         title="Кассир", company="Магнит", description="Работа с кассой"
     )
+
+
+SEARCH_FILTERS = {"location": "remote", "spheres": ["it"], "stop_words": ["продаж"], "min_salary": 60000}
+
+
+def test_saved_search_create_list_delete_roundtrip(tmp_path):
+    db_path = make_db(tmp_path, [V(1)], prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        created = await client.post(
+            "/api/saved_searches",
+            headers=auth_header(),
+            json={"name": "Python удалёнка", "filters_json": SEARCH_FILTERS},
+        )
+        body = await created.json()
+        listed = await client.get("/api/saved_searches", headers=auth_header())
+        removed = await client.delete(f"/api/saved_searches/{body['id']}", headers=auth_header())
+        after = await client.get("/api/saved_searches", headers=auth_header())
+        return created.status, body, listed.status, await listed.json(), removed.status, after.status, await after.json()
+
+    c_status, c_body, l_status, l_body, r_status, a_status, a_body = run_api(db_path, scenario)
+    assert c_status == 201
+    assert c_body["filters"] == {"location": "remote", "spheres": ["it"], "stop_words": ["продаж"], "min_salary": 60000}
+    assert l_status == 200
+    assert [item["name"] for item in l_body["items"]] == ["Python удалёнка"]
+    assert l_body["items"][0]["filters"] == c_body["filters"]
+    assert r_status == 200
+    assert a_status == 200 and a_body["items"] == []
+
+
+def test_saved_search_is_per_user(tmp_path):
+    db_path = make_db(tmp_path, [V(1)], prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        created = await client.post(
+            "/api/saved_searches",
+            headers=auth_header(USER_ID),
+            json={"name": "Моя", "filters_json": SEARCH_FILTERS},
+        )
+        search_id = (await created.json())["id"]
+        other_list = await client.get("/api/saved_searches", headers=auth_header(7))
+        other_delete = await client.delete(f"/api/saved_searches/{search_id}", headers=auth_header(7))
+        owner_list = await client.get("/api/saved_searches", headers=auth_header(USER_ID))
+        return (await other_list.json())["items"], other_delete.status, len((await owner_list.json())["items"])
+
+    other_items, other_delete_status, owner_count = run_api(db_path, scenario)
+    assert other_items == []
+    assert other_delete_status == 404
+    assert owner_count == 1
+
+
+def test_saved_search_requires_signed_init_data(tmp_path):
+    db_path = make_db(tmp_path, [V(1)], prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        get = await client.get("/api/saved_searches")
+        post = await client.post("/api/saved_searches", json={"name": "x", "filters_json": {}})
+        delete = await client.delete("/api/saved_searches/1")
+        return get.status, post.status, delete.status
+
+    assert run_api(db_path, scenario) == (401, 401, 401)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"filters_json": SEARCH_FILTERS},
+        {"name": "   ", "filters_json": SEARCH_FILTERS},
+        {"name": "x" * 61, "filters_json": SEARCH_FILTERS},
+        {"name": 5, "filters_json": SEARCH_FILTERS},
+        {"name": "ok", "filters_json": "not-an-object"},
+        {"name": "ok", "filters_json": {"spheres": ["nope"]}},
+        {"name": "ok", "filters_json": {"spheres": "it"}},
+        {"name": "ok", "filters_json": {"location": "mars"}},
+        {"name": "ok", "filters_json": {"stop_words": "продаж"}},
+        {"name": "ok", "filters_json": {"min_salary": "60000"}},
+        {"name": "ok", "filters_json": {"min_salary": True}},
+        {"name": "ok", "filters_json": {"min_salary": -1}},
+    ],
+)
+def test_saved_search_rejects_bad_input(tmp_path, body):
+    db_path = make_db(tmp_path, [V(1)], prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        response = await client.post("/api/saved_searches", headers=auth_header(), json=body)
+        listed = await client.get("/api/saved_searches", headers=auth_header())
+        return response.status, (await listed.json())["items"]
+
+    status, items = run_api(db_path, scenario)
+    assert status == 400
+    assert items == []
+
+
+def test_saved_search_delete_unknown_id_is_404(tmp_path):
+    db_path = make_db(tmp_path, [V(1)], prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        response = await client.delete("/api/saved_searches/999", headers=auth_header())
+        bad = await client.delete("/api/saved_searches/abc", headers=auth_header())
+        return response.status, bad.status
+
+    assert run_api(db_path, scenario) == (404, 400)
+
+
+def test_saved_search_limit_per_user(tmp_path, monkeypatch):
+    import jobhunt.web.api as api
+
+    monkeypatch.setattr(api, "SAVED_LIMIT", 2)
+    db_path = make_db(tmp_path, [V(1)], prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        statuses = []
+        for index in range(3):
+            response = await client.post(
+                "/api/saved_searches",
+                headers=auth_header(),
+                json={"name": f"п{index}", "filters_json": {}},
+            )
+            statuses.append(response.status)
+        return statuses
+
+    assert run_api(db_path, scenario) == [201, 201, 409]

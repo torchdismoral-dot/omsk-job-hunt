@@ -29,7 +29,8 @@ def main_menu_keyboard(
     )
     donate = InlineKeyboardButton(text="❤️ Поддержать проект", callback_data="donate")
     help_button = InlineKeyboardButton(text="ℹ️ Все команды", callback_data="help")
-    rows = [modes, [settings, digest], [donate, help_button]]
+    saved = InlineKeyboardButton(text="📌 Мои подборки", callback_data="sv:list")
+    rows = [modes, [settings, digest], [saved, donate], [help_button]]
     # Кнопка шторки только при настроенном WEBAPP_URL: Telegram открывает
     # Mini App исключительно по HTTPS, пустой адрес сломал бы кнопку.
     if webapp_url:

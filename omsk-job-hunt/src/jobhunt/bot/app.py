@@ -39,6 +39,7 @@ from .handlers import build_router
 from .help import commands_for
 from .keyboards import SHUTTER_BUTTON_TEXT
 from .reminders import reminders_job
+from .saved_searches import saved_searches_job
 from .manual_reply import REPLY_PROMPT
 from .moderation import Moderation
 from .monitor import MonitorService, is_monitor_command
@@ -46,6 +47,7 @@ from .storage import SQLiteStorage
 
 RETRY_SECONDS = 15.0
 DIGEST_MINUTE = 5
+SAVED_PUSH_HOUR = 10
 BOT_TZ = ZoneInfo("Asia/Omsk")
 log = logging.getLogger(__name__)
 
@@ -392,6 +394,16 @@ async def main() -> None:
         coalesce=True,
         max_instances=1,
         misfire_grace_time=600,
+    )
+    scheduler.add_job(
+        saved_searches_job,
+        "cron",
+        hour=SAVED_PUSH_HOUR,
+        minute=0,
+        args=[bot, db_path],
+        coalesce=True,
+        max_instances=1,
+        misfire_grace_time=3600,
     )
     scheduler.start()
     log.info(

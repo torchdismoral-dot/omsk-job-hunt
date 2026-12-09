@@ -19,6 +19,7 @@ from ..bot.contacts import contact_kind
 from ..bot.keyboards import SALARY_CHOICES
 from ..bot.monitor import MonitorInputError, MonitorService, MonitorUnavailable
 from ..bot.prefs import (
+    LOCATIONS,
     STOP_GROUPS,
     format_salary,
     group_selected,
@@ -26,6 +27,7 @@ from ..bot.prefs import (
     spheres_label,
     stop_words_label,
 )
+from ..bot.saved_searches import SAVED_LIMIT
 from ..bot.referrals import REFERRAL_DAYS, invite_link, notify_inviter
 from ..bot.webapp import apply_webapp_payload
 from ..config import Settings
@@ -48,6 +50,9 @@ APPLICATIONS_PATH = f"{API_PREFIX}/applications"
 APPLICATION_PATH = f"{API_PREFIX}/applications/{{vacancy_id}}"
 PROFILE_PATH = f"{API_PREFIX}/profile"
 PROFILE_FIELD_LIMITS = {"skills": 1000, "experience": 1500, "education": 500}
+SAVED_SEARCHES_PATH = f"{API_PREFIX}/saved_searches"
+SAVED_SEARCH_PATH = f"{API_PREFIX}/saved_searches/{{search_id}}"
+SAVED_SEARCH_NAME_LIMIT = 60
 APPLICATION_STATUSES = ("sent", "interview", "closed")
 APPLICATION_REMIND_DAYS = 3
 COVER_LETTER_PATH = f"{API_PREFIX}/generate_cover_letter"
@@ -199,10 +204,15 @@ class FeedFilters:
     spheres: tuple[str, ...] | None = None
     remote: bool | None = None
     min_salary: int | None = None
+    location: str | None = None
+    stop_words: tuple[str, ...] | None = None
 
     @property
     def active(self) -> bool:
-        return self.spheres is not None or self.remote is not None or self.min_salary is not None
+        return any(
+            value is not None
+            for value in (self.spheres, self.remote, self.min_salary, self.location, self.stop_words)
+        )
 
 
 class FilterError(ValueError):
@@ -239,7 +249,19 @@ def parse_filters(query) -> FeedFilters:
         if not 0 <= min_salary <= MAX_MIN_SALARY:
             raise FilterError(f"min_salary: от 0 до {MAX_MIN_SALARY}")
 
-    return FeedFilters(spheres=tuple(keys) or None, remote=remote, min_salary=min_salary)
+    location = query.get("location", "").strip() or None
+    if location is not None and location not in LOCATIONS:
+        raise FilterError(f"location: ожидается один из {', '.join(LOCATIONS)}")
+    words = [word.strip().lower() for raw in query.getall("stop_word", []) for word in raw.split(",")]
+    stop_words = tuple(dict.fromkeys(word for word in words if word)) or None
+
+    return FeedFilters(
+        spheres=tuple(keys) or None,
+        remote=remote,
+        min_salary=min_salary,
+        location=location,
+        stop_words=stop_words,
+    )
 
 
 def apply_filters(prefs: UserSettings | None, user_id: int, filters: FeedFilters) -> UserSettings | None:
@@ -253,10 +275,15 @@ def apply_filters(prefs: UserSettings | None, user_id: int, filters: FeedFilters
         changes["job_types"] = filters.spheres
     if filters.min_salary is not None:
         changes["min_salary"] = filters.min_salary
-    if filters.remote is True:
+    if filters.location is not None:
+        _, city, remote = LOCATIONS[filters.location]
+        changes.update(remote=remote, city=city)
+    elif filters.remote is True:
         changes.update(remote=True, city=None)
     elif filters.remote is False:
         changes.update(remote=False, city=base.city or DEFAULT_CITY)
+    if filters.stop_words is not None:
+        changes["stop_words"] = filters.stop_words
     return replace(base, **changes)
 
 
@@ -371,6 +398,8 @@ async def vacancies(request: web.Request) -> web.Response:
                 "spheres": list(filters.spheres or ()),
                 "remote": filters.remote,
                 "min_salary": filters.min_salary,
+                "location": filters.location,
+                "stop_words": list(filters.stop_words or ()),
             },
             "options": filter_options(),
             "items": items,
@@ -456,6 +485,108 @@ async def save_profile(request: web.Request) -> web.Response:
     if not saved:
         return _error(404, "сначала пройдите онбординг в боте")
     return _json({"ok": True, "profile": values})
+
+
+def search_filters_from_body(raw) -> dict:
+    """Нормализует фильтры подборки; FilterError — текст для ответа 400."""
+    if not isinstance(raw, dict):
+        raise FilterError("filters_json: ожидался объект")
+    location = raw.get("location", "all")
+    if location not in LOCATIONS:
+        raise FilterError(f"location: ожидается один из {', '.join(LOCATIONS)}")
+    spheres = raw.get("spheres", [])
+    if not isinstance(spheres, list) or not all(isinstance(key, str) for key in spheres):
+        raise FilterError("spheres: ожидался список ключей")
+    unknown = [key for key in spheres if key not in SPHERES]
+    if unknown:
+        raise FilterError(f"sphere: неизвестная сфера {unknown[0]}")
+    stop_words = raw.get("stop_words", [])
+    if not isinstance(stop_words, list) or not all(isinstance(word, str) for word in stop_words):
+        raise FilterError("stop_words: ожидался список строк")
+    if len(stop_words) > 50 or any(len(word) > 60 for word in stop_words):
+        raise FilterError("stop_words: не больше 50 слов по 60 символов")
+    min_salary = raw.get("min_salary")
+    if min_salary is not None:
+        if isinstance(min_salary, bool) or not isinstance(min_salary, int):
+            raise FilterError("min_salary: ожидается целое число")
+        if not 0 <= min_salary <= MAX_MIN_SALARY:
+            raise FilterError(f"min_salary: от 0 до {MAX_MIN_SALARY}")
+    return {
+        "location": location,
+        "spheres": list(dict.fromkeys(spheres)),
+        "stop_words": list(dict.fromkeys(word.strip().lower() for word in stop_words if word.strip())),
+        "min_salary": min_salary,
+    }
+
+
+async def list_saved_searches(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        rows = db.saved_searches(user_id)
+    finally:
+        db.close()
+    items = [
+        {
+            "id": row["id"],
+            "name": row["name"],
+            "filters": json.loads(row["filters_json"]),
+            "last_run_at": row["last_run_at"],
+            "created_at": row["created_at"],
+        }
+        for row in rows
+    ]
+    return _json({"ok": True, "count": len(items), "items": items})
+
+
+async def create_saved_search(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "тело должно быть JSON")
+    if not isinstance(body, dict):
+        return _error(400, "тело должно быть объектом")
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return _error(400, "name: нужна непустая строка")
+    name = name.strip()
+    if len(name) > SAVED_SEARCH_NAME_LIMIT:
+        return _error(400, f"name: не длиннее {SAVED_SEARCH_NAME_LIMIT} символов")
+    try:
+        filters = search_filters_from_body(body.get("filters_json"))
+    except FilterError as error:
+        return _error(400, str(error))
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        if len(db.saved_searches(user_id)) >= SAVED_LIMIT:
+            return _error(409, f"не больше {SAVED_LIMIT} подборок")
+        search_id = db.add_saved_search(user_id, name, json.dumps(filters, ensure_ascii=False))
+    finally:
+        db.close()
+    return _json({"ok": True, "id": search_id, "name": name, "filters": filters}, status=201)
+
+
+async def remove_saved_search(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    try:
+        search_id = int(request.match_info["search_id"])
+    except ValueError:
+        return _error(400, "id: ожидается целое число")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        removed = db.remove_saved_search(user_id, search_id)
+    finally:
+        db.close()
+    if not removed:
+        return _error(404, "подборка не найдена")
+    return _json({"ok": True, "id": search_id})
 
 
 async def admin_monitor(request: web.Request) -> web.Response:
@@ -857,6 +988,9 @@ def register(
     application.router.add_post(SETTINGS_PATH, save_settings)
     application.router.add_get(PROFILE_PATH, get_profile)
     application.router.add_post(PROFILE_PATH, save_profile)
+    application.router.add_get(SAVED_SEARCHES_PATH, list_saved_searches)
+    application.router.add_post(SAVED_SEARCHES_PATH, create_saved_search)
+    application.router.add_delete(SAVED_SEARCH_PATH, remove_saved_search)
     application.router.add_get(VACANCIES_PATH, vacancies)
     application.router.add_get(FAVORITES_PATH, favorites)
     application.router.add_get(REFERRALS_PATH, referrals)

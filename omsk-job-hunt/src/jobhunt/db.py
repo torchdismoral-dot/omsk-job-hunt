@@ -146,6 +146,17 @@ CREATE TABLE IF NOT EXISTS favorites (
   UNIQUE (user_id, vacancy_id)
 );
 
+CREATE TABLE IF NOT EXISTS saved_searches (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id      INTEGER NOT NULL,
+  name         TEXT NOT NULL,
+  filters_json TEXT NOT NULL,
+  last_run_at  TEXT,
+  created_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS saved_searches_by_user ON saved_searches (user_id);
+
 CREATE TABLE IF NOT EXISTS applications (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id     INTEGER NOT NULL,
@@ -924,6 +935,60 @@ class DB:
             (user_id,),
         ).fetchall()
         return [self._to_vacancy(row) for row in rows]
+
+    def saved_searches(self, user_id: int) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            """SELECT id, name, filters_json, last_run_at, created_at
+               FROM saved_searches WHERE user_id = ?
+               ORDER BY created_at DESC, id DESC""",
+            (user_id,),
+        ).fetchall()
+
+    def add_saved_search(self, user_id: int, name: str, filters_json: str) -> int:
+        cursor = self.conn.execute(
+            """INSERT INTO saved_searches (user_id, name, filters_json, created_at)
+               VALUES (?, ?, ?, ?)""",
+            (user_id, name, filters_json, _now()),
+        )
+        self.conn.commit()
+        return cursor.lastrowid
+
+    def get_saved_search(self, user_id: int, search_id: int) -> sqlite3.Row | None:
+        return self.conn.execute(
+            """SELECT id, name, filters_json, last_run_at FROM saved_searches
+               WHERE user_id = ? AND id = ?""",
+            (user_id, search_id),
+        ).fetchone()
+
+    def all_saved_searches(self, limit: int) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            """SELECT id, user_id, name, filters_json, last_run_at
+               FROM saved_searches ORDER BY id LIMIT ?""",
+            (limit,),
+        ).fetchall()
+
+    def mark_saved_search_run(self, search_id: int, moment: str) -> None:
+        self.conn.execute(
+            "UPDATE saved_searches SET last_run_at = ? WHERE id = ?", (moment, search_id)
+        )
+        self.conn.commit()
+
+    def vacancies_first_seen_after(self, since: str) -> list[Vacancy]:
+        rows = self.conn.execute(
+            """SELECT * FROM vacancies
+               WHERE active = 1 AND first_seen_at > ?
+               ORDER BY first_seen_at""",
+            (since,),
+        ).fetchall()
+        return [self._to_vacancy(row) for row in rows]
+
+    def remove_saved_search(self, user_id: int, search_id: int) -> bool:
+        cursor = self.conn.execute(
+            "DELETE FROM saved_searches WHERE user_id = ? AND id = ?",
+            (user_id, search_id),
+        )
+        self.conn.commit()
+        return cursor.rowcount == 1
 
     def add_application(self, user_id: int, vacancy_id: str, remind_at: str) -> bool:
         now = _now()
