@@ -44,17 +44,22 @@
         <button id="open-bot" type="button" class="mt-8 w-full max-w-xs rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 font-semibold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98]">Перейти в бота</button>
       </section>
 
-      <section id="state-demo" hidden class="space-y-5 pt-2">
+      <section id="state-demo" hidden class="space-y-6 pb-48 pt-2">
         <div class="rounded-2xl bg-amber-100 px-4 py-3 text-sm leading-relaxed text-amber-900 ring-1 ring-amber-200 dark:bg-amber-400/10 dark:text-amber-200 dark:ring-amber-400/20">
           Сейчас ты в режиме демо. Зайди в бота, чтобы настроить фильтры и использовать ИИ!
         </div>
-        <div class="text-center">
+        <div>
           <h2 class="text-2xl font-bold tracking-tight">Добро пожаловать в OmWork!</h2>
-          <p class="mt-2 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Вот примеры вакансий, которые мы находим:</p>
+          <p class="mt-2 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Примеры вакансий, которые мы находим в Омске и на удалёнке</p>
         </div>
-        <div id="demo-list" class="space-y-3"></div>
+        <div class="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="group" aria-label="Фильтры вакансий">
+          <button type="button" data-demo-prompt="filter" class="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 transition active:scale-95 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-white/10">IT</button>
+          <button type="button" data-demo-prompt="filter" class="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 transition active:scale-95 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-white/10">Удалёнка</button>
+          <button type="button" data-demo-prompt="filter" class="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 transition active:scale-95 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-white/10">ЗП от 50к</button>
+          <button type="button" data-demo-prompt="filter" class="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 transition active:scale-95 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-white/10">Без опыта</button>
+        </div>
+        <div id="demo-list" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"></div>
         <p id="demo-error" hidden role="alert" class="text-center text-sm text-rose-600 dark:text-rose-400">Не получилось загрузить примеры. Попробуй позже.</p>
-        <a id="demo-open-bot" href="https://t.me/omwork_bot" target="_blank" rel="noopener" class="block w-full rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-4 text-center text-lg font-bold text-white shadow-xl shadow-accent/30 transition active:scale-[0.98]">Открыть все вакансии в боте 🚀</a>
       </section>
 
       <section id="state-error" hidden class="flex min-h-[70vh] flex-col items-center justify-center text-center">
@@ -366,6 +371,18 @@
     </div>
   </div>
 
+  <div id="demo-modal" hidden class="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-labelledby="demo-modal-title">
+    <div class="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl dark:bg-zinc-900">
+      <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-accent-soft text-white shadow-lg shadow-accent/30">
+        <svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      </div>
+      <h2 id="demo-modal-title" class="text-xl font-bold tracking-tight">Чтобы фильтровать вакансии, перейди в бота 👇</h2>
+      <p id="demo-modal-text" class="mt-3 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Там открываются описания, отклики и поиск под твой опыт.</p>
+      <a href="https://t.me/omwork_bot" target="_blank" rel="noopener" class="mt-6 block w-full rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 text-center font-bold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98]">Открыть бота 🚀</a>
+      <button id="demo-modal-close" type="button" class="mt-2 w-full rounded-2xl py-3 text-sm font-semibold text-slate-500 transition active:scale-[0.98] dark:text-zinc-400">Посмотрю здесь</button>
+    </div>
+  </div>
+
   <div id="profile-modal" hidden class="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
     <div class="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl dark:bg-zinc-900">
       <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-accent-soft text-white shadow-lg shadow-accent/30">
@@ -459,5 +476,29 @@
       </div>
     </article>
   </template>
+
+  <div id="demo-dock" hidden class="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/90 px-4 pt-3 backdrop-blur-xl dark:border-white/10 dark:bg-ink/90" style="padding-bottom: calc(0.75rem + env(safe-area-inset-bottom))">
+    <div class="mx-auto flex w-full max-w-5xl flex-col gap-3">
+      <a id="demo-cta" href="https://t.me/omwork_bot" target="_blank" rel="noopener" class="block w-full rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 text-center text-lg font-bold text-white shadow-xl shadow-accent/30 transition active:scale-[0.98]">Открыть все вакансии в боте 🚀</a>
+      <nav class="grid grid-cols-4 gap-1" aria-label="Разделы">
+        <button type="button" data-demo-prompt="nav" class="flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-accent">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12 12 3l9 9"/><path d="M5 10v10h14V10"/></svg>
+          Лента
+        </button>
+        <button type="button" data-demo-prompt="nav" class="flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 dark:text-zinc-500">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>
+          Сохранённые
+        </button>
+        <button type="button" data-demo-prompt="nav" class="flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 dark:text-zinc-500">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></svg>
+          Аналитика
+        </button>
+        <button type="button" data-demo-prompt="nav" class="flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 dark:text-zinc-500">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+          Профиль
+        </button>
+      </nav>
+    </div>
+  </div>
 </body>
 </html>

@@ -1799,22 +1799,68 @@ function renderSettingsSummary() {
   $('settings-summary').textContent = `Сферы: ${spheres}. Зарплата от ${salary} ₽. Скрываю: ${flags}.`;
 }
 
+const DEMO_PROMPTS = {
+  filter: {
+    title: 'Чтобы фильтровать вакансии, перейди в бота 👇',
+    text: 'В боте фильтры по сферам, зарплате и удалёнке работают сразу и сохраняются.',
+  },
+  nav: {
+    title: 'Этот раздел открывается в боте 👇',
+    text: 'Лента, сохранённые поиски, аналитика и профиль доступны после входа через бота.',
+  },
+  card: {
+    title: 'Хочешь увидеть описание и откликнуться? Открывай бота!',
+    text: 'В боте полное описание, контакты работодателя и кнопка отклика.',
+  },
+};
+
+const DEMO_FALLBACK = [
+  { title: 'Frontend разработчик', company: 'Digital-студия, Омск', salary: { from: 80000, to: 120000, currency: 'RUB' }, description: 'Разработка интерфейсов на React, работа с дизайнерами и API. Удалённый формат, гибкий график.' },
+  { title: 'Оператор поддержки', company: 'Телеком-провайдер', salary: { from: 40000, to: 55000, currency: 'RUB' }, description: 'Ответы клиентам в чате и по телефону, работа с базой знаний. Обучение и наставник.' },
+  { title: 'Продавец-консультант', company: 'Торговая сеть, Омск', salary: { from: 45000, to: 60000, currency: 'RUB' }, description: 'Консультации покупателей, выкладка товара, работа с кассой. Опыт не нужен.' },
+  { title: 'Менеджер по продажам', company: 'Строительная компания', salary: { from: 60000, to: 90000, currency: 'RUB' }, description: 'Работа с входящими заявками, ведение клиентской базы, выездные встречи.' },
+  { title: 'Бухгалтер-помощник', company: 'Логистическая компания', salary: { from: 55000, to: null, currency: 'RUB' }, description: 'Ведение первички, сверки с контрагентами, помощь главному бухгалтеру.' },
+  { title: 'Курьер на личном авто', company: 'Доставка продуктов', salary: { from: 70000, to: null, currency: 'RUB' }, description: 'Доставка заказов по Омску, гибкий график, выплаты каждую неделю.' },
+  { title: 'Оператор call-центра', company: 'Удалённая работа', salary: { from: 35000, to: 45000, currency: 'RUB' }, description: 'Приём звонков по скриптам, работа из дома, график 2/2 или 5/2.' },
+  { title: 'SMM-специалист', company: 'Маркетинговое агентство', salary: { from: 50000, to: 75000, currency: 'RUB' }, description: 'Ведение соцсетей клиентов, готовые контент-планы, удалённый формат.' },
+];
+
+function openDemoModal(kind) {
+  const prompt = DEMO_PROMPTS[kind] || DEMO_PROMPTS.card;
+  $('demo-modal-title').textContent = prompt.title;
+  $('demo-modal-text').textContent = prompt.text;
+  $('demo-modal').hidden = false;
+  $('demo-modal').querySelector('a').focus();
+}
+
+function closeDemoModal() {
+  $('demo-modal').hidden = true;
+}
+
 function demoCard(item) {
-  const card = document.createElement('article');
-  card.className = 'rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900';
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'group flex w-full flex-col rounded-3xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.99] dark:border-white/5 dark:bg-zinc-900';
+  card.addEventListener('click', () => openDemoModal('card'));
+  const top = document.createElement('div');
+  top.className = 'flex items-start justify-between gap-3';
   const title = document.createElement('h3');
-  title.className = 'text-lg font-bold tracking-tight';
+  title.className = 'text-lg font-bold leading-snug tracking-tight';
   title.textContent = item.title;
-  const company = document.createElement('p');
-  company.className = 'mt-1 text-sm text-slate-500 dark:text-zinc-400';
-  company.textContent = item.company || '';
   const salary = document.createElement('p');
-  salary.className = 'mt-3 text-sm font-semibold text-accent';
+  salary.className = 'shrink-0 rounded-full bg-accent/10 px-3 py-1 text-sm font-bold text-accent';
   salary.textContent = demoSalaryText(item.salary);
+  top.append(title, salary);
+  const company = document.createElement('p');
+  company.className = 'mt-2 text-sm text-slate-500 dark:text-zinc-400';
+  company.textContent = item.company || '';
   const description = document.createElement('p');
-  description.className = 'mt-3 line-clamp-3 select-none text-[15px] leading-relaxed text-slate-600 blur-[3px] dark:text-zinc-400';
+  description.className = 'mt-4 line-clamp-3 select-none text-[15px] leading-relaxed text-slate-600 blur-[3px] dark:text-zinc-400';
   description.textContent = item.description || '';
-  card.append(title, company, salary, description);
+  const more = document.createElement('p');
+  more.className = 'mt-4 text-sm font-semibold text-slate-900 group-hover:text-accent dark:text-white';
+  more.textContent = 'Открыть описание в боте →';
+  card.append(top, company, description, more);
   return card;
 }
 
@@ -1824,19 +1870,28 @@ function demoSalaryText(salary) {
   return `от ${(salary.from || salary.to).toLocaleString('ru-RU')} ₽`;
 }
 
+function setDemoLayout(on) {
+  $('app-shell').classList.toggle('max-w-xl', !on);
+  $('app-shell').classList.toggle('max-w-6xl', on);
+  $('demo-dock').hidden = !on;
+}
+
 async function startDemo() {
   showState('demo');
+  setDemoLayout(true);
   const list = $('demo-list');
   list.replaceChildren();
   $('demo-error').hidden = true;
+  let items = DEMO_FALLBACK;
   try {
     const response = await fetch(API_BASE + '/api/demo_vacancies', { cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     if (!response.ok) throw new ApiError(response.status);
     const body = await response.json();
-    list.replaceChildren(...body.items.map(demoCard));
+    if (body.items && body.items.length) items = body.items;
   } catch (error) {
-    $('demo-error').hidden = false;
+    items = DEMO_FALLBACK;
   }
+  list.replaceChildren(...items.slice(0, 8).map(demoCard));
 }
 
 async function start() {
@@ -1904,6 +1959,13 @@ document.addEventListener('DOMContentLoaded', () => {
     openOnboarding();
   });
   $('open-bot').addEventListener('click', openBot);
+  document.querySelectorAll('[data-demo-prompt]').forEach((element) => {
+    element.addEventListener('click', () => openDemoModal(element.dataset.demoPrompt));
+  });
+  $('demo-modal-close').addEventListener('click', closeDemoModal);
+  $('demo-modal').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeDemoModal();
+  });
   $('reset-filters').addEventListener('click', () => resetFilters());
   document.querySelectorAll('[data-tab]').forEach((button) => {
     button.addEventListener('click', () => switchTab(button.dataset.tab));
