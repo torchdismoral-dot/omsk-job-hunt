@@ -26,6 +26,7 @@ ADMIN_COMMANDS = (
     ("reply", "подготовить и отметить ручной отклик"),
     ("hire_pending", "вакансии на модерации"),
     ("monitor", "мониторинг Telegram: search, add, remove, recent, list, status"),
+    ("test_ai", "проверить YandexGPT: тестовый запрос и время ответа"),
 )
 
 

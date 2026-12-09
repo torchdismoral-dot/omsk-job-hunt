@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from aiogram import Router
 from aiogram.filters import Command
@@ -10,6 +11,7 @@ from aiogram.types import Message
 from ..config import Settings
 from ..db import DB, persistence_warning
 from ..pipeline import refresh
+from ..web.cover_letter import ask_yandex
 from .manual_reply import build_manual_reply_router
 from .messages import (
     NO_ACCESS_TEXT,
@@ -21,6 +23,7 @@ from .messages import (
 log = logging.getLogger(__name__)
 
 SOURCE_LABELS = {"superjob": "SuperJob", "trudvsem": "Trudvsem", "hh": "hh.ru"}
+AI_PING_PROMPT = "Напиши 1 предложение о том, почему работа в Омске — это круто."
 
 
 def summary_text(stats: dict) -> str:
@@ -137,6 +140,26 @@ def build_admin_router(settings: Settings, db_path: str) -> Router:
             await message.answer(STATS_FAILED_TEXT)
             return
         await message.answer(stats_text(info))
+
+    @router.message(Command("test_ai"))
+    async def test_ai_command(message: Message) -> None:
+        if not allowed(message):
+            log.warning("проверка ИИ по /test_ai отклонена: chat=%s", message.from_user.id)
+            await message.answer(NO_ACCESS_TEXT)
+            return
+        started = time.perf_counter()
+        try:
+            text = await ask_yandex(AI_PING_PROMPT)
+        except Exception as error:
+            elapsed = time.perf_counter() - started
+            log.warning("AI FALLBACK USED: /test_ai, ошибка=%s", type(error).__name__)
+            await message.answer(
+                f"❌ YandexGPT не ответил за {elapsed:.1f} с\n⚠️ {type(error).__name__}: {error}"
+            )
+            return
+        elapsed = time.perf_counter() - started
+        log.info("AI RESPONSE SUCCESS: /test_ai, за %.1f с", elapsed)
+        await message.answer(f"✅ YandexGPT ответил за {elapsed:.1f} с:\n\n{text}")
 
     router.include_router(build_manual_reply_router(settings, db_path))
     return router

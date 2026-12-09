@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from dataclasses import dataclass
 
 import aiohttp
@@ -82,15 +83,31 @@ async def _yandex(session: aiohttp.ClientSession, api_key: str, folder_id: str, 
     return data["result"]["alternatives"][0]["message"]["text"]
 
 
+async def ask_yandex(prompt: str) -> str:
+    api_key = os.environ.get("YANDEX_GPT_KEY")
+    folder_id = os.environ.get("YANDEX_FOLDER_ID")
+    if not (api_key and folder_id):
+        raise ValueError("не заданы YANDEX_GPT_KEY или YANDEX_FOLDER_ID")
+    timeout = aiohttp.ClientTimeout(total=LLM_TIMEOUT_SECONDS)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        raw = await _yandex(session, api_key, folder_id, prompt)
+    if not isinstance(raw, str) or not (text := raw.strip()):
+        raise ValueError("YandexGPT вернула пустой ответ или не текст")
+    return text
+
+
 async def generate(source: LetterSource) -> str:
     """Письмо через LLM, если задан ключ; иначе шаблон. Сбой LLM тоже уходит в шаблон."""
     openai_key = os.environ.get("OPENAI_API_KEY")
     yandex_key = os.environ.get("YANDEX_GPT_KEY")
     yandex_folder = os.environ.get("YANDEX_FOLDER_ID")
     if not openai_key and not (yandex_key and yandex_folder):
+        log.warning("AI FALLBACK USED: нет OPENAI_API_KEY и пары YANDEX_GPT_KEY/YANDEX_FOLDER_ID")
         return template_letter(source)
 
     prompt = build_prompt(source)
+    provider = "openai" if openai_key else "yandex"
+    started = time.perf_counter()
     timeout = aiohttp.ClientTimeout(total=LLM_TIMEOUT_SECONDS)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -100,7 +117,11 @@ async def generate(source: LetterSource) -> str:
                 raw = await _yandex(session, yandex_key, yandex_folder, prompt)
         if not isinstance(raw, str) or not (letter := raw.strip()):
             raise ValueError("LLM вернула пустой ответ или не текст")
-        return letter
     except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, IndexError, TypeError, ValueError) as error:
-        log.warning("LLM недоступна, отдаём шаблон: %s", type(error).__name__)
+        log.warning(
+            "AI FALLBACK USED: провайдер=%s, ошибка=%s, за %.1f с",
+            provider, type(error).__name__, time.perf_counter() - started,
+        )
         return template_letter(source)
+    log.info("AI RESPONSE SUCCESS: провайдер=%s, за %.1f с", provider, time.perf_counter() - started)
+    return letter
