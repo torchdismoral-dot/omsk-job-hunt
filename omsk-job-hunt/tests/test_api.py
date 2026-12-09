@@ -1648,3 +1648,229 @@ def test_demo_vacancies_db_error_returns_fallback(tmp_path):
     status, body = run_api(db_path, scenario)
     assert status == 200
     assert body["count"] == 2
+
+
+def test_salary_analytics_keyword_returns_median_and_average(tmp_path):
+    db_path = make_db(
+        tmp_path,
+        [
+            V(1, title="Менеджер по продажам", salary_from=40000, experience="Без опыта"),
+            V(2, title="Старший менеджер", salary_from=60000, experience="Без опыта"),
+            V(3, title="Менеджер склада", salary_from=100000, experience="Без опыта"),
+            V(4, title="Менеджер по закупкам", salary_from=None, salary_to=90000, experience="Без опыта"),
+            V(5, title="Программист", salary_from=150000, experience="Без опыта"),
+        ],
+        prefs=UserSettings(user_id=USER_ID),
+    )
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+
+    async def scenario(client):
+        response = await client.get("/api/analytics/salaries?keyword=МЕНЕДЖЕР", headers=auth_header())
+        return response.status, await response.json()
+
+    assert run_api(db_path, scenario) == (200, {
+        "currency": "RUB",
+        "keyword": "МЕНЕДЖЕР",
+        "found": 4,
+        "with_salary": 3,
+        "sufficient": True,
+        "median": 60000,
+        "average": 66667,
+    })
+
+
+def test_salary_analytics_keyword_below_three_salaries_is_insufficient(tmp_path):
+    db_path = make_db(
+        tmp_path,
+        [
+            V(1, title="Поддержка клиентов", salary_from=40000, experience="Без опыта"),
+            V(2, title="Поддержка клиентов", salary_from=None, experience="Без опыта"),
+            V(3, title="Оператор call-центра", salary_from=50000, experience="Без опыта"),
+        ],
+        prefs=UserSettings(user_id=USER_ID),
+    )
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+
+    async def scenario(client):
+        response = await client.get("/api/analytics/salaries?keyword=поддержка", headers=auth_header())
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 200
+    assert body["found"] == 2
+    assert body["with_salary"] == 1
+    assert body["sufficient"] is False
+    assert body["median"] is None and body["average"] is None
+
+
+def test_salary_analytics_keyword_no_match(tmp_path):
+    db_path = make_db(
+        tmp_path,
+        [V(1, title="Кассир", salary_from=40000, experience="Без опыта")],
+        prefs=UserSettings(user_id=USER_ID),
+    )
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+
+    async def scenario(client):
+        response = await client.get("/api/analytics/salaries?keyword=пилот", headers=auth_header())
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 200
+    assert body["found"] == 0 and body["sufficient"] is False
+
+
+def test_salary_analytics_keyword_ignores_out_of_scope_vacancies(tmp_path):
+    db_path = make_db(
+        tmp_path,
+        [
+            V(1, title="Бариста", salary_from=40000, experience="Без опыта"),
+            V(2, title="Бариста", salary_from=41000, experience="Без опыта"),
+            V(3, title="Бариста", salary_from=42000, experience="Без опыта"),
+            V(4, title="Бариста", salary_from=900000, experience="Без опыта", red_flags=["взыскан"]),
+            V(5, title="Бариста", salary_from=900000, experience="От 1 года"),
+            V(6, title="Бариста", salary_from=900000, city="Москва", experience="Без опыта"),
+        ],
+        prefs=UserSettings(user_id=USER_ID),
+    )
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.deactivate(["superjob:1"])
+    db.close()
+
+    async def scenario(client):
+        response = await client.get("/api/analytics/salaries?keyword=бариста", headers=auth_header())
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 200
+    assert body["found"] == 2
+    assert body["with_salary"] == 2
+    assert body["sufficient"] is False
+
+
+def test_salary_analytics_keyword_is_trimmed_and_capped(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+
+    async def scenario(client):
+        padded = await client.get("/api/analytics/salaries?keyword=%20%20it%20%20", headers=auth_header())
+        too_long = await client.get(
+            "/api/analytics/salaries?keyword=" + "а" * 61, headers=auth_header()
+        )
+        return (
+            (padded.status, await padded.json()),
+            (too_long.status, await too_long.json()),
+        )
+
+    (padded_status, padded), (long_status, long_body) = run_api(db_path, scenario)
+    assert padded_status == 200 and padded["keyword"] == "it"
+    assert long_status == 400 and "keyword" in long_body["error"]
+
+
+def test_salary_analytics_blank_keyword_returns_sphere_stats(tmp_path):
+    db_path = make_db(
+        tmp_path,
+        [V(1, title="Кассир", salary_from=40000, experience="Без опыта")],
+        prefs=UserSettings(user_id=USER_ID),
+    )
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.close()
+
+    async def scenario(client):
+        response = await client.get("/api/analytics/salaries?keyword=%20%20", headers=auth_header())
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 200
+    assert "items" in body and "found" not in body
+
+
+def test_salary_analytics_keyword_requires_premium(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        response = await client.get("/api/analytics/salaries?keyword=it", headers=auth_header())
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 403 and body["error"] == "premium_required"
+
+
+def profile_improve_request(headers=None):
+    async def scenario(client):
+        response = await client.post("/api/profile/improve", headers=headers or {}, json={})
+        return response.status, await response.json()
+
+    return scenario
+
+
+def test_profile_improve_returns_rewritten_fields(tmp_path, monkeypatch):
+    from jobhunt.web import profile_ai
+
+    seen = {}
+
+    async def fake_ask(prompt):
+        seen["prompt"] = prompt
+        return '```json\n{"skills": "Excel, 1С", "experience": "Кассир, 2 года"}\n```'
+
+    monkeypatch.setattr(profile_ai, "ask_yandex", fake_ask)
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.save_profile(USER_ID, "excel и 1с", "кассир 2 года", "")
+    db.close()
+    status, body = run_api(db_path, profile_improve_request(auth_header()))
+    assert status == 200
+    assert body == {"ok": True, "profile": {"skills": "Excel, 1С", "experience": "Кассир, 2 года"}}
+    assert "excel и 1с" in seen["prompt"] and "кассир 2 года" in seen["prompt"]
+
+
+def test_profile_improve_requires_registration(tmp_path):
+    db_path = make_db(tmp_path)
+    status, _ = run_api(db_path, profile_improve_request(auth_header()))
+    assert status == 404
+
+
+def test_profile_improve_requires_auth(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    status, _ = run_api(db_path, profile_improve_request())
+    assert status == 401
+
+
+def test_profile_improve_needs_some_text(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    status, _ = run_api(db_path, profile_improve_request(auth_header()))
+    assert status == 400
+
+
+def test_profile_improve_returns_503_when_ai_fails(tmp_path, monkeypatch):
+    from jobhunt.web import profile_ai
+
+    async def failing_ask(prompt):
+        raise ValueError("YandexGPT HTTP 500")
+
+    monkeypatch.setattr(profile_ai, "ask_yandex", failing_ask)
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.save_profile(USER_ID, "Excel", "", "")
+    db.close()
+    status, _ = run_api(db_path, profile_improve_request(auth_header()))
+    assert status == 503
+
+
+def test_parse_improved_rejects_non_json_and_wrong_shape():
+    from jobhunt.web.profile_ai import parse_improved
+
+    assert parse_improved("просто текст") is None
+    assert parse_improved('{"skills": 1, "experience": "x"}') is None
+    assert parse_improved('["skills"]') is None
+    assert parse_improved('{"skills": " a ", "experience": "b"}') == {"skills": "a", "experience": "b"}

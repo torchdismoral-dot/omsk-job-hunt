@@ -714,6 +714,41 @@ async function loadCandidate() {
   }
 }
 
+let profileBeforeImprove = null;
+
+function hideImproveReview() {
+  profileBeforeImprove = null;
+  $('profile-improve-review').hidden = true;
+}
+
+async function improveCandidate() {
+  const improve = $('profile-improve');
+  const error = $('profile-error');
+  error.hidden = true;
+  improve.disabled = true;
+  improve.textContent = 'ИИ пишет…';
+  try {
+    const data = await call('/api/profile/improve', {}, 'POST', LETTER_TIMEOUT_MS);
+    profileBeforeImprove = Object.fromEntries(PROFILE_FIELDS.map((field) => [field, $('profile-' + field).value]));
+    fillProfileForm(data.profile);
+    $('profile-improve-review').hidden = false;
+    haptic();
+  } catch (failure) {
+    error.textContent = failure instanceof ApiError && failure.status === 400
+      ? 'Сначала заполните навыки или опыт.'
+      : errorText(failure);
+    error.hidden = false;
+  } finally {
+    improve.disabled = false;
+    improve.textContent = '✨ Улучшить с ИИ';
+  }
+}
+
+function undoImprove() {
+  if (profileBeforeImprove) fillProfileForm(profileBeforeImprove);
+  hideImproveReview();
+}
+
 async function saveCandidate(event) {
   event.preventDefault();
   const save = $('profile-save');
@@ -728,6 +763,7 @@ async function saveCandidate(event) {
     const data = await call('/api/profile', body, 'POST');
     candidate = data.profile;
     fillProfileForm(candidate);
+    hideImproveReview();
     haptic();
     showToast('Профиль сохранен');
   } catch (failure) {
@@ -904,10 +940,93 @@ function renderSalaryDetails() {
   }
 }
 
+const KEYWORD_DELAY_MS = 450;
+const KEYWORD_MIN_SAMPLE = 3;
+let keywordTimer = 0;
+let keywordQuery = '';
+
+function renderKeywordResult(data) {
+  const box = $('analytics-keyword-result');
+  box.hidden = !data;
+  if (!data) return;
+  const word = data.keyword;
+  if (!data.sufficient) {
+    box.textContent = data.found >= 1 || data.with_salary >= 1
+      ? `По запросу «${word}» найдено ${formatNumber(data.found)} ${plural(data.found, 'вакансия', 'вакансии', 'вакансий')}. Слишком мало данных для точной статистики по этой профессии`
+      : `По запросу «${word}» вакансий не найдено. Попробуйте другое слово`;
+    return;
+  }
+  box.textContent = `По запросу «${word}» найдено ${formatNumber(data.found)} ${plural(data.found, 'вакансия', 'вакансии', 'вакансий')}. Медианная зарплата: ${formatNumber(data.median)} ₽`;
+}
+
+function renderKeywordChart(data) {
+  if (salaryChart) salaryChart.destroy();
+  salaryChart = null;
+  $('analytics-chart-wrap').hidden = true;
+  $('analytics-values').replaceChildren();
+  for (const id of ['sample', 'leader', 'method', 'values']) $('analytics-' + id).hidden = true;
+  $('analytics-empty').hidden = true;
+  if (!data) return;
+  if (data.sufficient) {
+    $('analytics-sample').textContent = `Средняя зарплата: ${formatNumber(data.average)} ₽ · С зарплатой: ${formatNumber(data.with_salary)} ${plural(data.with_salary, 'вакансия', 'вакансии', 'вакансий')}`;
+    $('analytics-sample').hidden = false;
+  }
+}
+
+async function loadKeyword(keyword) {
+  const seq = ++requestSeq;
+  $('analytics-error').hidden = true;
+  $('analytics-loading').hidden = false;
+  try {
+    const path = keyword ? `/api/analytics/salaries?keyword=${encodeURIComponent(keyword)}` : '/api/analytics/salaries';
+    const data = await call(path);
+    if (seq !== requestSeq) return;
+    if (keyword) {
+      renderKeywordChart(data);
+      renderKeywordResult(data);
+    } else {
+      salaryData = data;
+      renderKeywordResult(null);
+      renderSalaryDetails();
+      renderSalaryChart();
+    }
+  } catch (error) {
+    if (seq !== requestSeq) return;
+    $('analytics-error').textContent = errorText(error);
+    $('analytics-error').hidden = false;
+  } finally {
+    if (seq === requestSeq) $('analytics-loading').hidden = true;
+  }
+}
+
+function onKeywordInput() {
+  clearTimeout(keywordTimer);
+  keywordTimer = setTimeout(() => {
+    const keyword = $('analytics-search').value.trim().replace(/\s+/g, ' ');
+    if (keyword === keywordQuery) return;
+    keywordQuery = keyword;
+    if (!keyword) {
+      renderKeywordResult(null);
+      renderKeywordChart(null);
+      if (salaryData) {
+        renderSalaryDetails();
+        renderSalaryChart();
+      } else {
+        loadKeyword('');
+      }
+      return;
+    }
+    loadKeyword(keyword);
+  }, KEYWORD_DELAY_MS);
+}
+
 async function showAnalytics() {
   const seq = ++requestSeq;
   showState('analytics');
   salaryData = null;
+  keywordQuery = '';
+  $('analytics-search').value = '';
+  renderKeywordResult(null);
   renderSalaryDetails();
   renderSalaryChart();
   $('analytics-error').hidden = true;
@@ -1940,6 +2059,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('refresh').addEventListener('click', refreshView);
   $('retry').addEventListener('click', refreshView);
   $('open-analytics').addEventListener('click', () => switchTab('analytics'));
+  $('analytics-search').addEventListener('input', onKeywordInput);
   $('analytics-back').addEventListener('click', () => {
     switchTab('profile');
     $('open-analytics').focus({ preventScroll: true });
@@ -1975,6 +2095,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('premium-buy').addEventListener('click', buyPremium);
   $('profile-form').addEventListener('submit', saveCandidate);
+  $('profile-improve').addEventListener('click', improveCandidate);
+  $('profile-improve-undo').addEventListener('click', undoImprove);
   $('saved-save').addEventListener('click', saveCurrentSearch);
   $('profile-modal-go').addEventListener('click', goToProfileFromModal);
   $('profile-modal-close').addEventListener('click', closeProfileModal);

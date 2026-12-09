@@ -42,3 +42,12 @@ def test_webapp_dist_is_rebuilt_from_static():
     dist = STATIC.parent.parent.parent.parent / "webapp-dist"
     assert (dist / "index.html").read_text(encoding="utf-8") == HTML
     assert (dist / "app.js").read_text(encoding="utf-8") == JS
+
+
+def test_profile_improve_button_and_undo_are_wired():
+    assert re.search(r'<button id="profile-improve" type="button"[^>]*>✨ Улучшить с ИИ</button>', HTML)
+    assert 'id="profile-improve-review"' in HTML and 'id="profile-improve-undo"' in HTML
+    assert "call('/api/profile/improve', {}, 'POST', LETTER_TIMEOUT_MS)" in JS
+    assert "$('profile-improve').addEventListener('click', improveCandidate)" in JS
+    assert "$('profile-improve-undo').addEventListener('click', undoImprove)" in JS
+    assert "hideImproveReview();\n    haptic();\n    showToast('Профиль сохранен')" in JS

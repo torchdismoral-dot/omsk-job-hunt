@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
 import re
 import sqlite3
+import statistics
 import time
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
+import aiohttp
 from aiogram.utils.web_app import check_webapp_signature, parse_webapp_init_data
 from aiohttp import web
 from telethon.errors import RPCError
@@ -35,7 +38,7 @@ from ..db import DB, UserSettings, has_premium
 from ..filters import SPHERES, matches_user
 from ..ranker import rank
 from ..telegram_reader import SourceError
-from . import cover_letter, premium as platega, summary
+from . import cover_letter, profile_ai, premium as platega, summary
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +52,7 @@ FAVORITE_PATH = f"{API_PREFIX}/favorites/{{vacancy_id}}"
 APPLICATIONS_PATH = f"{API_PREFIX}/applications"
 APPLICATION_PATH = f"{API_PREFIX}/applications/{{vacancy_id}}"
 PROFILE_PATH = f"{API_PREFIX}/profile"
+PROFILE_IMPROVE_PATH = f"{API_PREFIX}/profile/improve"
 PROFILE_FIELD_LIMITS = {"skills": 1000, "experience": 1500, "education": 500}
 SAVED_SEARCHES_PATH = f"{API_PREFIX}/saved_searches"
 SAVED_SEARCH_PATH = f"{API_PREFIX}/saved_searches/{{search_id}}"
@@ -65,6 +69,8 @@ AUTH_HEADER_PREFIX = "tma "
 # initData старше суток не принимаем: подпись вечная, а сессия шторки — нет.
 MAX_AUTH_AGE_SECONDS = 24 * 60 * 60
 VACANCIES_LIMIT = 50
+ANALYTICS_KEYWORD_LIMIT = 60
+ANALYTICS_MIN_SAMPLE = 3
 DEMO_VACANCIES_PATH = f"{API_PREFIX}/demo_vacancies"
 DEMO_VACANCIES_LIMIT = 8
 PREMIUM_EARLY_HOURS = 2
@@ -505,6 +511,28 @@ async def get_profile(request: web.Request) -> web.Response:
     return _json({"ok": True, "profile": profile or dict.fromkeys(PROFILE_FIELD_LIMITS, "")})
 
 
+async def improve_profile(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        profile = db.get_profile(user_id)
+    finally:
+        db.close()
+    if profile is None:
+        return _error(404, "сначала пройдите онбординг в боте")
+    if not (profile["skills"].strip() or profile["experience"].strip()):
+        return _error(400, "заполните навыки или опыт перед улучшением")
+    try:
+        improved = await profile_ai.improve(profile["skills"], profile["experience"])
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
+        log.warning("Улучшение профиля не удалось: %s", error)
+        return _error(503, "ИИ сейчас недоступен, попробуйте позже")
+    log.info("AI RESPONSE SUCCESS: улучшение профиля")
+    return _json({"ok": True, "profile": improved})
+
+
 async def save_profile(request: web.Request) -> web.Response:
     user_id = authorized_user(request)
     if user_id is None:
@@ -795,18 +823,24 @@ def sphere_of(vacancy) -> str | None:
     return None
 
 
+def in_salary_scope(vacancy) -> bool:
+    return (
+        not vacancy.red_flags
+        and (vacancy.city or "").strip().casefold() == DEFAULT_CITY.casefold()
+        and (vacancy.experience or "").strip().casefold() in {"без опыта", "не имеет значения"}
+        and vacancy.currency == "RUB"
+    )
+
+
+def has_salary(vacancy) -> bool:
+    return vacancy.salary_from is not None and vacancy.salary_from > 0
+
+
 def salary_stats(vacancies: Iterable) -> list[dict]:
     """Средняя нижняя граница зарплаты по сферам для вакансий в Омске без опыта."""
     buckets: dict[str, list[int]] = {}
     for vacancy in vacancies:
-        if (
-            vacancy.red_flags
-            or (vacancy.city or "").strip().casefold() != DEFAULT_CITY.casefold()
-            or (vacancy.experience or "").strip().casefold() not in {"без опыта", "не имеет значения"}
-            or vacancy.currency != "RUB"
-            or vacancy.salary_from is None
-            or vacancy.salary_from <= 0
-        ):
+        if not in_salary_scope(vacancy) or not has_salary(vacancy):
             continue
         key = sphere_of(vacancy)
         if key is None:
@@ -824,12 +858,35 @@ def salary_stats(vacancies: Iterable) -> list[dict]:
     return sorted(rows, key=lambda row: row["average"], reverse=True)
 
 
+def keyword_stats(vacancies: Iterable, keyword: str) -> dict:
+    """Поиск по названиям: сколько вакансий нашлось и медиана/среднее их зарплат."""
+    needle = keyword.casefold()
+    matched = [v for v in vacancies if in_salary_scope(v) and needle in (v.title or "").casefold()]
+    salaries = [v.salary_from for v in matched if has_salary(v)]
+    sufficient = len(salaries) >= ANALYTICS_MIN_SAMPLE
+    return {
+        "keyword": keyword,
+        "found": len(matched),
+        "with_salary": len(salaries),
+        "sufficient": sufficient,
+        "median": round(statistics.median(salaries)) if sufficient else None,
+        "average": round(statistics.fmean(salaries)) if sufficient else None,
+    }
+
+
 async def salary_analytics(request: web.Request) -> web.Response:
+    raw = request.query.get("keyword", "").strip()
+    keyword = " ".join(raw.split())
+    if len(keyword) > ANALYTICS_KEYWORD_LIMIT:
+        return _error(400, f"keyword: не больше {ANALYTICS_KEYWORD_LIMIT} символов")
     db = DB(request.app[DB_PATH_KEY])
     try:
-        rows = salary_stats(db.all())
+        vacancies = db.all()
     finally:
         db.close()
+    if keyword:
+        return _json({"currency": "RUB", **keyword_stats(vacancies, keyword)})
+    rows = salary_stats(vacancies)
     return _json({"currency": "RUB", "total_count": sum(row["count"] for row in rows), "items": rows})
 
 
@@ -1034,6 +1091,7 @@ def register(
     application.router.add_post(SETTINGS_PATH, save_settings)
     application.router.add_get(PROFILE_PATH, get_profile)
     application.router.add_post(PROFILE_PATH, save_profile)
+    application.router.add_post(PROFILE_IMPROVE_PATH, improve_profile)
     application.router.add_get(SAVED_SEARCHES_PATH, list_saved_searches)
     application.router.add_post(SAVED_SEARCHES_PATH, create_saved_search)
     application.router.add_delete(SAVED_SEARCH_PATH, remove_saved_search)
