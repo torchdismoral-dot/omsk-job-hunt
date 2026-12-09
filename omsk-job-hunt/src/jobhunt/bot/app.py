@@ -38,6 +38,7 @@ from .employer import EmployerVacancy
 from .handlers import build_router
 from .help import commands_for
 from .keyboards import SHUTTER_BUTTON_TEXT
+from .reminders import reminders_job
 from .manual_reply import REPLY_PROMPT
 from .moderation import Moderation
 from .monitor import MonitorService, is_monitor_command
@@ -382,6 +383,15 @@ async def main() -> None:
         coalesce=True,
         max_instances=1,
         misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        reminders_job,
+        "interval",
+        hours=1,
+        args=[bot, db_path],
+        coalesce=True,
+        max_instances=1,
+        misfire_grace_time=600,
     )
     scheduler.start()
     log.info(

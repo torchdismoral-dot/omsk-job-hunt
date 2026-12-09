@@ -1305,3 +1305,67 @@ def test_auth_returns_onboarding_options(tmp_path):
     keys = {item["key"] for item in body["options"]["stop_groups"]}
     assert {"construction", "sales", "debt"} <= keys
     assert {item["key"] for item in body["options"]["spheres"]} >= {"it", "banking", "sales", "blue_collar"}
+
+
+def test_application_roundtrip_and_status_in_feed(tmp_path):
+    db_path = make_db(tmp_path, [V(1), V(2)], prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        added = await client.post("/api/applications/superjob:1", headers=auth_header())
+        again = await client.post("/api/applications/superjob:1", headers=auth_header())
+        changed = await client.patch(
+            "/api/applications/superjob:1", json={"status": "interview"}, headers=auth_header()
+        )
+        listed = await client.get("/api/applications", headers=auth_header())
+        feed = await client.get("/api/vacancies", headers=auth_header())
+        removed = await client.delete("/api/applications/superjob:1", headers=auth_header())
+        after = await client.get("/api/applications", headers=auth_header())
+        return (
+            added.status, await added.json(), again.status, (await again.json())["created"],
+            changed.status, listed.status, await listed.json(), await feed.json(),
+            removed.status, await after.json(),
+        )
+
+    (a_st, a_body, again_st, again_created, c_st, l_st, l_body, feed_body,
+     r_st, after_body) = run_api(db_path, scenario)
+    assert a_st == 201 and a_body["created"] is True
+    assert again_st == 200 and again_created is False
+    assert c_st == 200 and l_st == 200 and r_st == 200
+    assert l_body["items"][0]["status"] == "interview"
+    assert l_body["items"][0]["remind_at"] is None
+    assert l_body["items"][0]["vacancy"]["key"] == "superjob:1"
+    statuses = {item["key"]: item["application"] for item in feed_body["items"]}
+    assert statuses["superjob:1"] == "interview"
+    assert statuses["superjob:2"] is None
+    assert after_body["items"] == []
+
+
+def test_application_sent_sets_reminder(tmp_path):
+    db_path = make_db(tmp_path, [V(1)], prefs=UserSettings(user_id=USER_ID))
+
+    async def scenario(client):
+        await client.post("/api/applications/superjob:1", headers=auth_header())
+        listed = await client.get("/api/applications", headers=auth_header())
+        return (await listed.json())["items"][0]
+
+    item = run_api(db_path, scenario)
+    assert item["status"] == "sent"
+    assert item["remind_at"] is not None
+
+
+def test_application_is_per_user_and_validated(tmp_path):
+    db_path = make_db(tmp_path, [V(1)])
+
+    async def scenario(client):
+        await client.post("/api/applications/superjob:1", headers=auth_header(USER_ID))
+        other = await client.get("/api/applications", headers=auth_header(7))
+        bad_status = await client.patch(
+            "/api/applications/superjob:1", json={"status": "hired"}, headers=auth_header(USER_ID)
+        )
+        missing = await client.post("/api/applications/superjob:999", headers=auth_header(USER_ID))
+        anon = await client.get("/api/applications")
+        return (await other.json())["items"], bad_status.status, missing.status, anon.status
+
+    items, bad, missing, anon = run_api(db_path, scenario)
+    assert items == []
+    assert bad == 400 and missing == 404 and anon == 401

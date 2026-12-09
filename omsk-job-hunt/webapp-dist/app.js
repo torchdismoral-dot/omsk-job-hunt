@@ -213,6 +213,41 @@ function setFavoriteUi(button, on) {
   button.setAttribute('aria-label', on ? 'Убрать из избранного' : 'В избранное');
 }
 
+const APPLIED_ERROR = 'Не удалось сохранить отклик. Попробуй ещё раз.';
+
+function setAppliedUi(button, on) {
+  button.classList.toggle('is-on', on);
+  button.setAttribute('aria-pressed', String(on));
+  button.textContent = on ? 'Откликнулся ✓' : 'Откликнулся';
+}
+
+async function toggleApplied(item, card, button) {
+  if (button.disabled) return;
+  const next = !item.application;
+  const seq = requestSeq;
+  const isCurrent = () => seq === requestSeq && card.isConnected;
+  const previous = item.application;
+  item.application = next ? 'sent' : null;
+  setAppliedUi(button, next);
+  button.disabled = true;
+  const path = '/api/applications/' + encodeURIComponent(item.key);
+  try {
+    await call(path, null, next ? 'POST' : 'DELETE');
+    if (!isCurrent()) return;
+    haptic();
+    if (!next && tab === 'applications') {
+      card.remove();
+      syncListState();
+    }
+  } catch (error) {
+    item.application = previous;
+    setAppliedUi(button, Boolean(previous));
+    if (isCurrent()) $('count').textContent = APPLIED_ERROR;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function toggleFavorite(item, card, button) {
   if (button.disabled) return;
   const next = !item.is_favorite;
@@ -290,6 +325,10 @@ function buildCard(template, item) {
     if (open) haptic();
   });
 
+  const applied = card.querySelector('[data-applied]');
+  setAppliedUi(applied, Boolean(item.application));
+  applied.addEventListener('click', () => toggleApplied(item, card, applied));
+
   const favorite = card.querySelector('[data-favorite]');
   setFavoriteUi(favorite, Boolean(item.is_favorite));
   favorite.addEventListener('click', () => toggleFavorite(item, card, favorite));
@@ -330,8 +369,140 @@ function renderList(items, listTab) {
   showState('feed');
 }
 
+const APPLICATION_STATUSES = [
+  { key: 'sent', label: 'Отправлен' },
+  { key: 'interview', label: 'Собеседование' },
+  { key: 'closed', label: 'Закрыт' }
+];
+const APPLICATION_ERROR = 'Не удалось сохранить. Попробуй ещё раз.';
+
+function buildApplicationCard(item) {
+  const vacancy = item.vacancy || {};
+  const card = document.createElement('article');
+  card.className = 'overflow-hidden rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900';
+
+  const company = document.createElement('p');
+  company.className = 'truncate text-sm font-medium text-slate-500 dark:text-zinc-400';
+  company.textContent = vacancy.company || 'Работодатель не указан';
+
+  const title = document.createElement('h3');
+  title.className = 'mt-1 text-lg font-bold leading-snug tracking-tight';
+  title.textContent = vacancy.title || 'Вакансия';
+
+  const salaryText = formatSalary(vacancy.salary || {});
+  const meta = document.createElement('p');
+  meta.className = 'mt-1 text-sm text-slate-500 dark:text-zinc-400';
+  meta.textContent = [salaryText, vacancy.city].filter(Boolean).join(' · ');
+
+  const statusRow = document.createElement('div');
+  statusRow.className = 'mt-4 grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 dark:bg-white/5';
+  const buttons = APPLICATION_STATUSES.map((status) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = status.label;
+    button.dataset.status = status.key;
+    button.className = 'rounded-xl py-2 text-xs font-semibold transition active:scale-95';
+    button.addEventListener('click', () => changeApplication(item, card, status.key));
+    statusRow.append(button);
+    return button;
+  });
+  paintStatus(buttons, item.status);
+
+  const foot = document.createElement('div');
+  foot.className = 'mt-3 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-zinc-500';
+  const reminder = document.createElement('span');
+  reminder.dataset.reminder = '';
+  reminder.textContent = item.status === 'sent' && item.remind_at
+    ? `Напомню ${formatDate(item.remind_at)}`
+    : '';
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.textContent = 'Убрать';
+  remove.className = 'font-semibold text-slate-500 underline-offset-2 hover:underline dark:text-zinc-400';
+  remove.addEventListener('click', () => removeApplication(item, card));
+  foot.append(reminder, remove);
+
+  if (isHttps(vacancy.url)) {
+    const link = document.createElement('a');
+    link.href = vacancy.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.className = 'mt-4 flex items-center justify-center rounded-2xl bg-slate-100 py-3 text-sm font-bold text-slate-800 ring-1 ring-slate-200 dark:bg-white/5 dark:text-zinc-100 dark:ring-white/10';
+    link.textContent = 'Открыть вакансию';
+    link.addEventListener('click', (event) => {
+      const app = webApp();
+      if (app && typeof app.openLink === 'function') {
+        event.preventDefault();
+        app.openLink(vacancy.url);
+      }
+    });
+    card.append(company, title, meta, statusRow, foot, link);
+  } else {
+    card.append(company, title, meta, statusRow, foot);
+  }
+  return card;
+}
+
+function paintStatus(buttons, status) {
+  buttons.forEach((button) => {
+    const on = button.dataset.status === status;
+    button.classList.toggle('bg-white', on);
+    button.classList.toggle('shadow-sm', on);
+    button.classList.toggle('text-slate-900', on);
+    button.classList.toggle('text-slate-500', !on);
+    button.setAttribute('aria-pressed', String(on));
+  });
+}
+
+async function changeApplication(item, card, status) {
+  if (item.status === status) return;
+  const previous = item.status;
+  item.status = status;
+  paintStatus([...card.querySelectorAll('[data-status]')], status);
+  const reminder = card.querySelector('[data-reminder]');
+  if (reminder) reminder.textContent = '';
+  try {
+    const data = await call('/api/applications/' + encodeURIComponent(item.vacancy.key), { status }, 'PATCH');
+    if (card.isConnected && data.remind_at) {
+      item.remind_at = data.remind_at;
+      reminder.textContent = `Напомню ${formatDate(data.remind_at)}`;
+    }
+    haptic();
+  } catch (error) {
+    item.status = previous;
+    paintStatus([...card.querySelectorAll('[data-status]')], previous);
+    if (card.isConnected) $('count').textContent = APPLICATION_ERROR;
+  }
+}
+
+async function removeApplication(item, card) {
+  try {
+    await call('/api/applications/' + encodeURIComponent(item.vacancy.key), null, 'DELETE');
+    card.remove();
+    syncListState();
+    haptic();
+  } catch (error) {
+    $('count').textContent = APPLICATION_ERROR;
+  }
+}
+
+function renderApplications(items) {
+  $('feed-list').replaceChildren(...items.map(buildApplicationCard));
+  $('feed-empty-title').textContent = 'Откликов пока нет';
+  $('feed-empty-text').textContent = 'Нажмите «Откликнулся» на вакансии в ленте, и она появится здесь. Напомним, если не будет ответа.';
+  $('reset-filters').hidden = true;
+  syncListState();
+  showState('feed');
+}
+
 function hasActiveFilters() {
   return filters.spheres.size > 0 || filters.remote !== null || filters.minSalary !== null;
+}
+
+function loadPath(listTab) {
+  if (listTab === 'favorites') return '/api/favorites';
+  if (listTab === 'applications') return '/api/applications';
+  return feedPath(listTab);
 }
 
 function feedPath(listTab = tab) {
@@ -1230,7 +1401,7 @@ async function loadList() {
   const isCurrent = () => seq === requestSeq && listTab === tab;
   $('feed-list').setAttribute('aria-busy', 'true');
   try {
-    const data = await call(listTab === 'favorites' ? '/api/favorites' : feedPath(listTab));
+    const data = await call(loadPath(listTab));
     if (!isCurrent()) return;
     if (listTab === 'feed' && !options) {
       options = data.options || {};
@@ -1238,7 +1409,8 @@ async function loadList() {
       syncTabs();
     }
     if (listTab === 'feed') renderPremium(data.premium);
-    renderList(data.items, listTab);
+    if (listTab === 'applications') renderApplications(data.items);
+    else renderList(data.items, listTab);
   } catch (error) {
     if (isCurrent()) showError(errorText(error));
   } finally {

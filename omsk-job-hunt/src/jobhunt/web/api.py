@@ -44,6 +44,10 @@ VACANCIES_PATH = f"{API_PREFIX}/vacancies"
 FAVORITES_PATH = f"{API_PREFIX}/favorites"
 REFERRALS_PATH = f"{API_PREFIX}/referrals"
 FAVORITE_PATH = f"{API_PREFIX}/favorites/{{vacancy_id}}"
+APPLICATIONS_PATH = f"{API_PREFIX}/applications"
+APPLICATION_PATH = f"{API_PREFIX}/applications/{{vacancy_id}}"
+APPLICATION_STATUSES = ("sent", "interview", "closed")
+APPLICATION_REMIND_DAYS = 3
 COVER_LETTER_PATH = f"{API_PREFIX}/generate_cover_letter"
 SALARY_ANALYTICS_PATH = f"{API_PREFIX}/analytics/salaries"
 PREMIUM_CHECKOUT_PATH = f"{API_PREFIX}/premium/checkout"
@@ -70,7 +74,7 @@ PREMIUM_USER_KEY = web.RequestKey("user_id", int)
 
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "600",
 }
@@ -345,7 +349,11 @@ async def vacancies(request: web.Request) -> web.Response:
             )
             chosen = select_vacancies(db.all(), prefs, settings.home, filters, user_id, hidden)
             saved = db.favorite_keys(user_id)
-            items.extend(vacancy_json(vacancy, vacancy.key in saved) for vacancy in chosen)
+            applied = db.application_statuses(user_id)
+            for vacancy in chosen:
+                item = vacancy_json(vacancy, vacancy.key in saved)
+                item["application"] = applied.get(vacancy.key)
+                items.append(item)
     finally:
         db.close()
     if source is None:
@@ -687,6 +695,94 @@ async def _change_favorite(request: web.Request, add: bool) -> web.Response:
     return _json({"ok": True, "vacancy_id": vacancy_id, "favorite": add})
 
 
+async def applications(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        rows = db.applications(user_id)
+    finally:
+        db.close()
+    items = [application_json(row) for row in rows]
+    return _json({"user_id": user_id, "count": len(items), "items": items})
+
+
+async def add_application(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    vacancy_id = request.match_info["vacancy_id"]
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        if not db.vacancy_exists(vacancy_id):
+            return _error(404, "вакансия не найдена")
+        created = db.add_application(user_id, vacancy_id, _remind_at(APPLICATION_REMIND_DAYS))
+    finally:
+        db.close()
+    return _json({"ok": True, "vacancy_id": vacancy_id, "created": created}, status=201 if created else 200)
+
+
+async def update_application(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "тело должно быть JSON")
+    status = body.get("status") if isinstance(body, dict) else None
+    if status not in APPLICATION_STATUSES:
+        return _error(400, "status: ожидается sent, interview или closed")
+    remind_at = _remind_at(APPLICATION_REMIND_DAYS) if status == "sent" else None
+    vacancy_id = request.match_info["vacancy_id"]
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        found = db.update_application(user_id, vacancy_id, status, remind_at)
+    finally:
+        db.close()
+    if not found:
+        return _error(404, "отклика нет")
+    return _json({"ok": True, "vacancy_id": vacancy_id, "status": status, "remind_at": remind_at})
+
+
+async def remove_application(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    vacancy_id = request.match_info["vacancy_id"]
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        db.remove_application(user_id, vacancy_id)
+    finally:
+        db.close()
+    return _json({"ok": True, "vacancy_id": vacancy_id})
+
+
+def application_json(row) -> dict:
+    vacancy = {
+        "key": row["vacancy_id"],
+        "source": row["source"],
+        "title": row["title"],
+        "company": row["company"],
+        "salary": {"from": row["salary_from"], "to": row["salary_to"], "currency": row["currency"]},
+        "city": row["city"],
+        "is_remote": bool(row["is_remote"]),
+        "published_at": row["published_at"],
+        "url": row["url"],
+    }
+    return {
+        "vacancy": vacancy,
+        "status": row["status"],
+        "remind_at": row["remind_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _remind_at(days: int) -> str:
+    return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat(timespec="seconds")
+
+
 async def preflight(request: web.Request) -> web.Response:
     return web.Response(status=204, headers=CORS_HEADERS)
 
@@ -722,4 +818,8 @@ def register(
     application.router.add_post(PLATEGA_CALLBACK_PATH, platega_callback)
     application.router.add_post(FAVORITE_PATH, add_favorite)
     application.router.add_delete(FAVORITE_PATH, remove_favorite)
+    application.router.add_get(APPLICATIONS_PATH, applications)
+    application.router.add_post(APPLICATION_PATH, add_application)
+    application.router.add_patch(APPLICATION_PATH, update_application)
+    application.router.add_delete(APPLICATION_PATH, remove_application)
     application.router.add_route("OPTIONS", f"{API_PREFIX}/{{tail:.*}}", preflight)

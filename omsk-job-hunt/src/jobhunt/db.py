@@ -143,6 +143,17 @@ CREATE TABLE IF NOT EXISTS favorites (
   UNIQUE (user_id, vacancy_id)
 );
 
+CREATE TABLE IF NOT EXISTS applications (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL,
+  vacancy_id  TEXT NOT NULL,
+  status      TEXT NOT NULL CHECK (status IN ('sent', 'interview', 'closed')),
+  remind_at   TEXT,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  UNIQUE (user_id, vacancy_id)
+);
+
 CREATE TABLE IF NOT EXISTS users (
   user_id           INTEGER PRIMARY KEY,
   referred_by       INTEGER,
@@ -885,6 +896,69 @@ class DB:
             (user_id,),
         ).fetchall()
         return [self._to_vacancy(row) for row in rows]
+
+    def add_application(self, user_id: int, vacancy_id: str, remind_at: str) -> bool:
+        now = _now()
+        cursor = self.conn.execute(
+            """INSERT OR IGNORE INTO applications
+                 (user_id, vacancy_id, status, remind_at, created_at, updated_at)
+               VALUES (?, ?, 'sent', ?, ?, ?)""",
+            (user_id, vacancy_id, remind_at, now, now),
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def update_application(
+        self, user_id: int, vacancy_id: str, status: str, remind_at: str | None
+    ) -> bool:
+        cursor = self.conn.execute(
+            """UPDATE applications SET status = ?, remind_at = ?, updated_at = ?
+               WHERE user_id = ? AND vacancy_id = ?""",
+            (status, remind_at, _now(), user_id, vacancy_id),
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def remove_application(self, user_id: int, vacancy_id: str) -> None:
+        self.conn.execute(
+            "DELETE FROM applications WHERE user_id = ? AND vacancy_id = ?",
+            (user_id, vacancy_id),
+        )
+        self.conn.commit()
+
+    def applications(self, user_id: int) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            """SELECT a.*, v.title, v.company, v.salary_from, v.salary_to, v.currency,
+                      v.city, v.is_remote, v.url, v.published_at, v.description, v.source
+               FROM applications a
+               JOIN vacancies v ON v.key = a.vacancy_id
+               WHERE a.user_id = ?
+               ORDER BY a.updated_at DESC, a.id DESC""",
+            (user_id,),
+        ).fetchall()
+
+    def application_statuses(self, user_id: int) -> dict[str, str]:
+        rows = self.conn.execute(
+            "SELECT vacancy_id, status FROM applications WHERE user_id = ?", (user_id,)
+        ).fetchall()
+        return {row[0]: row[1] for row in rows}
+
+    def due_reminders(self, now: str) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            """SELECT a.user_id, a.vacancy_id, v.title, v.company, v.url
+               FROM applications a
+               JOIN vacancies v ON v.key = a.vacancy_id
+               WHERE a.remind_at IS NOT NULL AND a.remind_at <= ? AND a.status = 'sent'
+               ORDER BY a.remind_at""",
+            (now,),
+        ).fetchall()
+
+    def clear_reminder(self, user_id: int, vacancy_id: str) -> None:
+        self.conn.execute(
+            "UPDATE applications SET remind_at = NULL WHERE user_id = ? AND vacancy_id = ?",
+            (user_id, vacancy_id),
+        )
+        self.conn.commit()
 
     def get_vacancy(self, key: str) -> Vacancy | None:
         row = self.conn.execute("SELECT * FROM vacancies WHERE key = ?", (key,)).fetchone()
