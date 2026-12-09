@@ -1621,11 +1621,30 @@ def test_demo_vacancies_return_three_without_auth(tmp_path):
         assert "red_flags" not in item and "url" not in item
 
 
-def test_demo_vacancies_empty_database(tmp_path):
+def test_demo_vacancies_empty_database_returns_fallback(tmp_path):
     db_path = make_db(tmp_path)
 
     async def scenario(client):
         response = await client.get("/api/demo_vacancies")
         return response.status, await response.json()
 
-    assert run_api(db_path, scenario) == (200, {"count": 0, "items": []})
+    status, body = run_api(db_path, scenario)
+    assert status == 200
+    assert body["count"] == 2
+    assert all(item["title"] and item["salary"] for item in body["items"])
+
+
+def test_demo_vacancies_db_error_returns_fallback(tmp_path):
+    import sqlite3
+    from unittest.mock import patch
+
+    db_path = make_db(tmp_path, vacancies=[V(1, title="Есть")])
+
+    async def scenario(client):
+        with patch("jobhunt.web.api.DB.all", side_effect=sqlite3.OperationalError("boom")):
+            response = await client.get("/api/demo_vacancies")
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 200
+    assert body["count"] == 2

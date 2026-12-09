@@ -365,13 +365,35 @@ def demo_vacancy_json(vacancy) -> dict:
     }
 
 
+DEMO_FALLBACK_ITEMS = [
+    {
+        "title": "Продавец-консультант",
+        "company": "Торговая сеть, Омск",
+        "salary": {"from": 40000, "to": 55000, "currency": "RUB"},
+        "description": "Работа в торговом зале: консультации покупателей, выкладка товара, работа с кассой. Опыт не нужен, обучение на месте.",
+    },
+    {
+        "title": "Оператор call-центра",
+        "company": "Удалённая работа",
+        "salary": {"from": 35000, "to": None, "currency": "RUB"},
+        "description": "Приём звонков и обращений клиентов по готовым скриптам. Подходит для удалённой работы, график гибкий.",
+    },
+]
+
+
 async def demo_vacancies(request: web.Request) -> web.Response:
-    db = DB(request.app[DB_PATH_KEY])
+    items = []
     try:
-        fresh = [vacancy for vacancy in db.all() if not vacancy.red_flags]
-    finally:
-        db.close()
-    items = [demo_vacancy_json(vacancy) for vacancy in fresh[:DEMO_VACANCIES_LIMIT]]
+        db = DB(request.app[DB_PATH_KEY])
+        try:
+            fresh = [vacancy for vacancy in db.all() if not vacancy.red_flags]
+        finally:
+            db.close()
+        items = [demo_vacancy_json(vacancy) for vacancy in fresh[:DEMO_VACANCIES_LIMIT]]
+    except Exception:
+        log.exception("demo_vacancies: не удалось прочитать базу, отдаём примеры")
+    if not items:
+        items = DEMO_FALLBACK_ITEMS
     return _json({"count": len(items), "items": items})
 
 
