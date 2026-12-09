@@ -1598,7 +1598,7 @@ def test_saved_search_limit_per_user(tmp_path, monkeypatch):
     assert run_api(db_path, scenario) == [201, 201, 409]
 
 
-def test_demo_vacancies_return_three_without_auth(tmp_path):
+def test_demo_vacancies_return_up_to_eight_without_auth(tmp_path):
     vacancies = [
         V(1, title="Старая", published_at="2026-11-01"),
         V(2, title="Средняя", published_at="2026-11-02", red_flags=("долги",)),
@@ -1614,8 +1614,8 @@ def test_demo_vacancies_return_three_without_auth(tmp_path):
 
     status, body = run_api(db_path, scenario)
     assert status == 200
-    assert body["count"] == 3
-    assert [item["title"] for item in body["items"]] == ["Четвёртая", "Третья", "Вторая"]
+    assert body["count"] == 4
+    assert [item["title"] for item in body["items"]] == ["Четвёртая", "Третья", "Вторая", "Старая"]
     for item in body["items"]:
         assert set(item) == {"title", "company", "salary", "description"}
         assert "red_flags" not in item and "url" not in item
