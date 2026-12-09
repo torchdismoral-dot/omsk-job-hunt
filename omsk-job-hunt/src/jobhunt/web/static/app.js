@@ -4,7 +4,7 @@ const API_BASE = 'https://omwork-moralcode.msk1.amvera.tech';
 const REQUEST_TIMEOUT_MS = 15000;
 const LETTER_TIMEOUT_MS = 40000;
 const MONITOR_PATH = '/api/admin/monitor';
-const STATES = ['loading', 'error', 'feed', 'profile', 'analytics', 'monitor', 'no-bot'];
+const STATES = ['loading', 'error', 'feed', 'profile', 'analytics', 'monitor', 'no-bot', 'demo'];
 const BOT_LINK = 'https://t.me/omwork_bot';
 const PREMIUM_PRICE = 'Купить за 100 ₽';
 const PAYMENT_ERROR = 'Не удалось открыть оплату. Попробуй ещё раз.';
@@ -1799,12 +1799,52 @@ function renderSettingsSummary() {
   $('settings-summary').textContent = `Сферы: ${spheres}. Зарплата от ${salary} ₽. Скрываю: ${flags}.`;
 }
 
+function demoCard(item) {
+  const card = document.createElement('article');
+  card.className = 'rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900';
+  const title = document.createElement('h3');
+  title.className = 'text-lg font-bold tracking-tight';
+  title.textContent = item.title;
+  const company = document.createElement('p');
+  company.className = 'mt-1 text-sm text-slate-500 dark:text-zinc-400';
+  company.textContent = item.company || '';
+  const salary = document.createElement('p');
+  salary.className = 'mt-3 text-sm font-semibold text-accent';
+  salary.textContent = demoSalaryText(item.salary);
+  const description = document.createElement('p');
+  description.className = 'mt-3 line-clamp-3 select-none text-[15px] leading-relaxed text-slate-600 blur-[3px] dark:text-zinc-400';
+  description.textContent = item.description || '';
+  card.append(title, company, salary, description);
+  return card;
+}
+
+function demoSalaryText(salary) {
+  if (!salary || (!salary.from && !salary.to)) return 'Зарплата не указана';
+  if (salary.from && salary.to) return `${salary.from.toLocaleString('ru-RU')} – ${salary.to.toLocaleString('ru-RU')} ₽`;
+  return `от ${(salary.from || salary.to).toLocaleString('ru-RU')} ₽`;
+}
+
+async function startDemo() {
+  showState('demo');
+  const list = $('demo-list');
+  list.replaceChildren();
+  $('demo-error').hidden = true;
+  try {
+    const response = await fetch(API_BASE + '/api/demo_vacancies', { cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    if (!response.ok) throw new ApiError(response.status);
+    const body = await response.json();
+    list.replaceChildren(...body.items.map(demoCard));
+  } catch (error) {
+    $('demo-error').hidden = false;
+  }
+}
+
 async function start() {
   showState('loading');
   const app = webApp();
   initData = app && app.initData ? app.initData : '';
   if (!initData) {
-    showState('no-bot');
+    await startDemo();
     return;
   }
   try {

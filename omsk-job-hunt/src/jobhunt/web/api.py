@@ -65,6 +65,8 @@ AUTH_HEADER_PREFIX = "tma "
 # initData старше суток не принимаем: подпись вечная, а сессия шторки — нет.
 MAX_AUTH_AGE_SECONDS = 24 * 60 * 60
 VACANCIES_LIMIT = 50
+DEMO_VACANCIES_PATH = f"{API_PREFIX}/demo_vacancies"
+DEMO_VACANCIES_LIMIT = 3
 PREMIUM_EARLY_HOURS = 2
 DESCRIPTION_LIMIT = 600
 MAX_MIN_SALARY = 1_000_000
@@ -349,6 +351,28 @@ async def auth(request: web.Request) -> web.Response:
     profile = profile_json(prefs, user_id, admin_id)
     profile["onboarded"] = onboarded
     return _json({"ok": True, "profile": profile, "options": onboarding_options()})
+
+
+def demo_vacancy_json(vacancy) -> dict:
+    description = (vacancy.description or "").strip()
+    if len(description) > DESCRIPTION_LIMIT:
+        description = description[: DESCRIPTION_LIMIT - 1].rstrip() + "…"
+    return {
+        "title": vacancy.title,
+        "company": vacancy.company,
+        "salary": {"from": vacancy.salary_from, "to": vacancy.salary_to, "currency": vacancy.currency},
+        "description": description,
+    }
+
+
+async def demo_vacancies(request: web.Request) -> web.Response:
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        fresh = [vacancy for vacancy in db.all() if not vacancy.red_flags]
+    finally:
+        db.close()
+    items = [demo_vacancy_json(vacancy) for vacancy in fresh[:DEMO_VACANCIES_LIMIT]]
+    return _json({"count": len(items), "items": items})
 
 
 async def vacancies(request: web.Request) -> web.Response:
@@ -992,6 +1016,7 @@ def register(
     application.router.add_post(SAVED_SEARCHES_PATH, create_saved_search)
     application.router.add_delete(SAVED_SEARCH_PATH, remove_saved_search)
     application.router.add_get(VACANCIES_PATH, vacancies)
+    application.router.add_get(DEMO_VACANCIES_PATH, demo_vacancies)
     application.router.add_get(FAVORITES_PATH, favorites)
     application.router.add_get(REFERRALS_PATH, referrals)
     application.router.add_post(COVER_LETTER_PATH, premium_only(generate_cover_letter))

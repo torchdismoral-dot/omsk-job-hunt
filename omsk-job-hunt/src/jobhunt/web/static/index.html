@@ -44,6 +44,19 @@
         <button id="open-bot" type="button" class="mt-8 w-full max-w-xs rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 font-semibold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98]">Перейти в бота</button>
       </section>
 
+      <section id="state-demo" hidden class="space-y-5 pt-2">
+        <div class="rounded-2xl bg-amber-100 px-4 py-3 text-sm leading-relaxed text-amber-900 ring-1 ring-amber-200 dark:bg-amber-400/10 dark:text-amber-200 dark:ring-amber-400/20">
+          Сейчас ты в режиме демо. Зайди в бота, чтобы настроить фильтры и использовать ИИ!
+        </div>
+        <div class="text-center">
+          <h2 class="text-2xl font-bold tracking-tight">Добро пожаловать в OmWork!</h2>
+          <p class="mt-2 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Вот примеры вакансий, которые мы находим:</p>
+        </div>
+        <div id="demo-list" class="space-y-3"></div>
+        <p id="demo-error" hidden role="alert" class="text-center text-sm text-rose-600 dark:text-rose-400">Не получилось загрузить примеры. Попробуй позже.</p>
+        <a id="demo-open-bot" href="https://t.me/omwork_bot" target="_blank" rel="noopener" class="block w-full rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-4 text-center text-lg font-bold text-white shadow-xl shadow-accent/30 transition active:scale-[0.98]">Открыть все вакансии в боте 🚀</a>
+      </section>
+
       <section id="state-error" hidden class="flex min-h-[70vh] flex-col items-center justify-center text-center">
         <h2 class="text-xl font-bold tracking-tight">Не получилось загрузить</h2>
         <p id="error-text" class="mt-3 max-w-xs text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400"></p>

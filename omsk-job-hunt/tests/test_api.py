@@ -1596,3 +1596,36 @@ def test_saved_search_limit_per_user(tmp_path, monkeypatch):
         return statuses
 
     assert run_api(db_path, scenario) == [201, 201, 409]
+
+
+def test_demo_vacancies_return_three_without_auth(tmp_path):
+    vacancies = [
+        V(1, title="Старая", published_at="2026-11-01"),
+        V(2, title="Средняя", published_at="2026-11-02", red_flags=("долги",)),
+        V(3, title="Вторая", published_at="2026-11-03"),
+        V(4, title="Третья", published_at="2026-11-04", description=None),
+        V(5, title="Четвёртая", published_at="2026-11-05"),
+    ]
+    db_path = make_db(tmp_path, vacancies=vacancies)
+
+    async def scenario(client):
+        response = await client.get("/api/demo_vacancies")
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 200
+    assert body["count"] == 3
+    assert [item["title"] for item in body["items"]] == ["Четвёртая", "Третья", "Вторая"]
+    for item in body["items"]:
+        assert set(item) == {"title", "company", "salary", "description"}
+        assert "red_flags" not in item and "url" not in item
+
+
+def test_demo_vacancies_empty_database(tmp_path):
+    db_path = make_db(tmp_path)
+
+    async def scenario(client):
+        response = await client.get("/api/demo_vacancies")
+        return response.status, await response.json()
+
+    assert run_api(db_path, scenario) == (200, {"count": 0, "items": []})
