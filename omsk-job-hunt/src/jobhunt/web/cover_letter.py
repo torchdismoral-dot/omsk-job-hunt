@@ -20,9 +20,16 @@ PROMPT_TEMPLATE = (
     "Напиши короткое, цепляющее сопроводительное письмо на вакансию {title} в {company}. "
     "Текст вакансии: {description}"
 )
+PROFILE_PROMPT_TEMPLATE = (
+    "Напиши короткое, цепляющее сопроводительное письмо на вакансию {title} в {company}. "
+    "Текст вакансии: {description}\n"
+    "Обязательно используй следующие навыки кандидата: {skills}.\n"
+    "Опыт кандидата: {experience}."
+)
 SYSTEM_PROMPT = (
     "Ты помогаешь соискателю написать сопроводительное письмо на русском языке. "
-    "Пиши 4-6 предложений, без канцелярита, без выдуманного опыта, без подписи в конце."
+    "Пиши 4-6 предложений, без канцелярита, без подписи в конце. "
+    "Опирайся только на навыки и опыт из запроса, ничего не выдумывай."
 )
 
 
@@ -31,14 +38,26 @@ class LetterSource:
     title: str
     company: str | None
     description: str | None
+    skills: str = ""
+    experience: str = ""
 
 
 def build_prompt(source: LetterSource) -> str:
     description = (source.description or "").strip()[:DESCRIPTION_CHARS]
-    return PROMPT_TEMPLATE.format(
+    skills = source.skills.strip()
+    experience = source.experience.strip()
+    if not (skills or experience):
+        return PROMPT_TEMPLATE.format(
+            title=source.title,
+            company=source.company or "компании",
+            description=description or "описание не указано",
+        )
+    return PROFILE_PROMPT_TEMPLATE.format(
         title=source.title,
         company=source.company or "компании",
         description=description or "описание не указано",
+        skills=skills or "не указаны, опирайся на опыт",
+        experience=experience or "не указан, опирайся на навыки",
     )
 
 

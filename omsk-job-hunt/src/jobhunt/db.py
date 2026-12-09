@@ -124,6 +124,9 @@ CREATE TABLE IF NOT EXISTS user_settings (
   min_salary     INTEGER NOT NULL DEFAULT 40000,
   digest_enabled INTEGER NOT NULL DEFAULT 1,
   is_premium     INTEGER NOT NULL DEFAULT 0,
+  skills         TEXT NOT NULL DEFAULT '',
+  experience     TEXT NOT NULL DEFAULT '',
+  education      TEXT NOT NULL DEFAULT '',
   updated_at     TEXT NOT NULL
 );
 
@@ -378,6 +381,11 @@ class DB:
             self.conn.execute(
                 "ALTER TABLE user_settings ADD COLUMN job_types TEXT NOT NULL DEFAULT '[]'"
             )
+        for column in ("skills", "experience", "education"):
+            if column not in settings_columns:
+                self.conn.execute(
+                    f"ALTER TABLE user_settings ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+                )
 
         sent_columns = {
             row[1] for row in self.conn.execute("PRAGMA table_info(sent)")
@@ -726,6 +734,26 @@ class DB:
             ),
         )
         self.conn.commit()
+
+    def get_profile(self, user_id: int) -> dict[str, str] | None:
+        row = self.conn.execute(
+            "SELECT skills, experience, education FROM user_settings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return {"skills": row["skills"], "experience": row["experience"], "education": row["education"]}
+
+    def save_profile(self, user_id: int, skills: str, experience: str, education: str) -> bool:
+        """False, если настроек пользователя ещё нет: профиль не создаёт запись без онбординга."""
+        cursor = self.conn.execute(
+            """UPDATE user_settings
+               SET skills = ?, experience = ?, education = ?, updated_at = ?
+               WHERE user_id = ?""",
+            (skills, experience, education, _now(), user_id),
+        )
+        self.conn.commit()
+        return cursor.rowcount == 1
 
     def set_premium(self, user_id: int, value: bool) -> bool:
         """False, если профиля нет: Premium привязан к настройкам, а не отдельной записи."""

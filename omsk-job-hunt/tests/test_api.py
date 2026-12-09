@@ -1369,3 +1369,108 @@ def test_application_is_per_user_and_validated(tmp_path):
     items, bad, missing, anon = run_api(db_path, scenario)
     assert items == []
     assert bad == 400 and missing == 404 and anon == 401
+
+
+def profile_request(method, body=None, headers=None):
+    async def scenario(client):
+        response = await client.request(method, "/api/profile", json=body, headers=headers or {})
+        return response.status, await response.json()
+
+    return scenario
+
+
+def test_profile_roundtrip(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    payload = {"skills": "Excel, работа с 1С", "experience": "Кассир, 2 года", "education": "Колледж"}
+    status, saved = run_api(db_path, profile_request("POST", payload, auth_header()))
+    assert status == 200 and saved == {"ok": True, "profile": payload}
+    status, loaded = run_api(db_path, profile_request("GET", headers=auth_header()))
+    assert status == 200 and loaded["profile"] == payload
+
+
+def test_profile_defaults_to_empty_fields(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    status, body = run_api(db_path, profile_request("GET", headers=auth_header()))
+    assert status == 200
+    assert body["profile"] == {"skills": "", "experience": "", "education": ""}
+
+
+def test_profile_save_keeps_other_settings(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID, min_salary=55000))
+    run_api(db_path, profile_request("POST", {"skills": "Продажи"}, auth_header()))
+    db = DB(db_path)
+    prefs = db.get_user_settings(USER_ID)
+    db.close()
+    assert prefs.min_salary == 55000
+
+
+def test_profile_requires_registration(tmp_path):
+    db_path = make_db(tmp_path)
+    status, _ = run_api(db_path, profile_request("POST", {"skills": "Продажи"}, auth_header()))
+    assert status == 404
+
+
+def test_profile_requires_auth(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    assert run_api(db_path, profile_request("GET"))[0] == 401
+    assert run_api(db_path, profile_request("POST", {"skills": "x"}))[0] == 401
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"skills": "x" * 1001},
+        {"experience": "x" * 1501},
+        {"education": "x" * 501},
+        {"skills": ["Excel"]},
+        ["skills"],
+    ],
+    ids=["skills-long", "experience-long", "education-long", "skills-not-text", "not-object"],
+)
+def test_profile_rejects_bad_input(tmp_path, body):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    status, _ = run_api(db_path, profile_request("POST", body, auth_header()))
+    assert status == 400
+
+
+def test_profile_is_per_user(tmp_path):
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.save_user_settings(UserSettings(user_id=7))
+    db.close()
+    run_api(db_path, profile_request("POST", {"skills": "Секрет"}, auth_header()))
+    status, body = run_api(db_path, profile_request("GET", headers=auth_header(7)))
+    assert status == 200 and body["profile"]["skills"] == ""
+
+
+def test_cover_letter_prompt_uses_profile(tmp_path, monkeypatch):
+    from jobhunt.web import cover_letter
+
+    seen = {}
+
+    async def fake_openai(session, api_key, prompt):
+        seen["prompt"] = prompt
+        return "Письмо"
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(cover_letter, "_openai", fake_openai)
+    vacancy = V(1)
+    db_path = make_db(tmp_path, [vacancy], prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.set_premium(USER_ID, True)
+    db.save_profile(USER_ID, "Excel, 1С", "Кассир, 2 года", "")
+    db.close()
+    status, _ = run_api(db_path, cover_request({"vacancy_id": vacancy.key}, auth_header()))
+    assert status == 200
+    prompt = seen["prompt"]
+    assert "Excel, 1С" in prompt and "Кассир, 2 года" in prompt
+    assert "Обязательно используй следующие навыки кандидата: Excel, 1С" in prompt
+
+
+def test_cover_letter_prompt_without_profile_is_unchanged():
+    from jobhunt.web import cover_letter
+
+    source = cover_letter.LetterSource(title="Кассир", company="Магнит", description="Работа с кассой")
+    assert cover_letter.build_prompt(source) == cover_letter.PROMPT_TEMPLATE.format(
+        title="Кассир", company="Магнит", description="Работа с кассой"
+    )

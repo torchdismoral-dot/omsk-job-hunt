@@ -108,6 +108,19 @@
           </div>
         </div>
 
+        <form id="profile-form" class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900" novalidate>
+          <h2 class="text-lg font-bold tracking-tight">Мой профиль кандидата</h2>
+          <p class="mt-1 text-[13px] leading-relaxed text-slate-600 dark:text-zinc-400">По нему ИИ напишет письмо на основе твоего опыта.</p>
+          <label for="profile-skills" class="mt-4 block text-sm font-semibold">Ключевые навыки</label>
+          <textarea id="profile-skills" name="skills" rows="2" maxlength="1000" placeholder="Например: Excel, общение, 1С" class="profile-field mt-1.5 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-[15px] dark:border-white/10 dark:bg-white/5"></textarea>
+          <label for="profile-experience" class="mt-4 block text-sm font-semibold">Опыт работы / подработки</label>
+          <textarea id="profile-experience" name="experience" rows="3" maxlength="1500" placeholder="Например: продавец в магазине, 1 год" class="profile-field mt-1.5 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-[15px] dark:border-white/10 dark:bg-white/5"></textarea>
+          <label for="profile-education" class="mt-4 block text-sm font-semibold">Образование</label>
+          <textarea id="profile-education" name="education" rows="2" maxlength="500" placeholder="Например: колледж, бухгалтер" class="profile-field mt-1.5 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-[15px] dark:border-white/10 dark:bg-white/5"></textarea>
+          <p id="profile-error" hidden role="alert" class="mt-3 text-sm text-rose-600 dark:text-rose-400"></p>
+          <button id="profile-save" type="submit" class="mt-4 w-full rounded-2xl bg-slate-900 py-3.5 font-bold text-white transition active:scale-[0.98] disabled:opacity-60 dark:bg-white dark:text-ink">Сохранить профиль</button>
+        </form>
+
         <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900">
           <h2 class="text-lg font-bold tracking-tight">Мои настройки</h2>
           <p id="settings-summary" class="mt-1 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400"></p>
@@ -329,6 +342,18 @@
       <p class="mt-3 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Premium на 30 дней за 100 ₽ — скидка, полная цена 199 ₽. Письма с ИИ и аналитика зарплат.</p>
       <button id="modal-pay" type="button" class="mt-6 w-full rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 font-bold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98]">Оплатить 100 ₽</button>
       <button id="modal-close" type="button" class="mt-2 w-full rounded-2xl py-3 text-sm font-semibold text-slate-500 transition active:scale-[0.98] dark:text-zinc-400">Не сейчас</button>
+    </div>
+  </div>
+
+  <div id="profile-modal" hidden class="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+    <div class="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl dark:bg-zinc-900">
+      <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-accent-soft text-white shadow-lg shadow-accent/30">
+        <svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></svg>
+      </div>
+      <h2 id="profile-modal-title" class="text-xl font-bold tracking-tight">Заполни профиль</h2>
+      <p class="mt-3 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Заполни профиль, и ИИ напишет письмо на основе твоего опыта.</p>
+      <button id="profile-modal-go" type="button" class="mt-6 w-full rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 font-bold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98]">Перейти в профиль</button>
+      <button id="profile-modal-close" type="button" class="mt-2 w-full rounded-2xl py-3 text-sm font-semibold text-slate-500 transition active:scale-[0.98] dark:text-zinc-400">Не сейчас</button>
     </div>
   </div>
 

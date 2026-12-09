@@ -614,6 +614,7 @@ function showProfile() {
   renderSettingsSummary();
   showState('profile');
   loadReferrals();
+  loadCandidate();
   syncThemeSwitch();
 }
 
@@ -683,6 +684,78 @@ function showToast(text) {
   toastTimer = setTimeout(() => {
     toast.hidden = true;
   }, TOAST_MS);
+}
+
+const PROFILE_FIELDS = ['skills', 'experience', 'education'];
+let candidate = null;
+let profileOpener = null;
+
+function profileFilled() {
+  return candidate !== null && PROFILE_FIELDS.some((field) => candidate[field].trim() !== '');
+}
+
+function fillProfileForm(data) {
+  PROFILE_FIELDS.forEach((field) => {
+    $('profile-' + field).value = data[field] || '';
+  });
+}
+
+async function loadCandidate() {
+  try {
+    const data = await call('/api/profile');
+    candidate = data.profile;
+    fillProfileForm(candidate);
+  } catch (error) {
+    candidate = null;
+  }
+}
+
+async function saveCandidate(event) {
+  event.preventDefault();
+  const save = $('profile-save');
+  const error = $('profile-error');
+  error.hidden = true;
+  save.disabled = true;
+  const body = {};
+  PROFILE_FIELDS.forEach((field) => {
+    body[field] = $('profile-' + field).value.trim();
+  });
+  try {
+    const data = await call('/api/profile', body, 'POST');
+    candidate = data.profile;
+    fillProfileForm(candidate);
+    haptic();
+    showToast('Профиль сохранен');
+  } catch (failure) {
+    error.textContent = failure instanceof ApiError && failure.status === 404
+      ? 'Сначала пройдите настройку в боте.'
+      : errorText(failure);
+    error.hidden = false;
+  } finally {
+    save.disabled = false;
+  }
+}
+
+function openProfileModal(opener = document.activeElement) {
+  if (!$('profile-modal').hidden) return;
+  haptic();
+  profileOpener = opener;
+  $('profile-modal').hidden = false;
+  $('app-shell').inert = true;
+  $('profile-modal-go').focus();
+}
+
+function closeProfileModal() {
+  $('profile-modal').hidden = true;
+  $('app-shell').inert = false;
+  if (profileOpener?.isConnected) profileOpener.focus({ preventScroll: true });
+  profileOpener = null;
+}
+
+function goToProfileFromModal() {
+  closeProfileModal();
+  switchTab('profile');
+  $('profile-skills').focus({ preventScroll: true });
 }
 
 let premiumOpener = null;
@@ -921,6 +994,7 @@ function bindLetter(item, card, collapse) {
   action.addEventListener('click', async () => {
     if (!premium) return openPremiumModal(action);
     if (busy) return;
+    if (text.hidden && !profileFilled()) return openProfileModal(action);
     if (!text.hidden) {
       setOpen(!isOpen());
       updateLabel();
@@ -1632,6 +1706,7 @@ async function start() {
     monitorAllowed = profile?.can_manage_monitor === true;
     onboardingOptions = auth.options || null;
     renderPremium(profile && profile.is_premium);
+    if (profile?.registered) loadCandidate();
   } catch (error) {
     showError(errorText(error));
     return;
@@ -1690,6 +1765,12 @@ document.addEventListener('DOMContentLoaded', () => {
     button.addEventListener('click', () => switchTab('profile'));
   });
   $('premium-buy').addEventListener('click', buyPremium);
+  $('profile-form').addEventListener('submit', saveCandidate);
+  $('profile-modal-go').addEventListener('click', goToProfileFromModal);
+  $('profile-modal-close').addEventListener('click', closeProfileModal);
+  $('profile-modal').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeProfileModal();
+  });
   $('referral-share').addEventListener('click', shareReferral);
   document.querySelectorAll('.theme-option').forEach((button) => {
     button.addEventListener('click', () => setTheme(button.dataset.theme));
@@ -1703,6 +1784,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', onSystemThemeChange);
   }
   document.addEventListener('keydown', (event) => {
+    if (!$('profile-modal').hidden && event.key === 'Escape') closeProfileModal();
     if ($('premium-modal').hidden) return;
     if (event.key === 'Escape') closePremiumModal();
     if (event.key === 'Tab') {

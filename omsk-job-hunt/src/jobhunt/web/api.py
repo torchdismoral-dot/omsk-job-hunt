@@ -46,6 +46,8 @@ REFERRALS_PATH = f"{API_PREFIX}/referrals"
 FAVORITE_PATH = f"{API_PREFIX}/favorites/{{vacancy_id}}"
 APPLICATIONS_PATH = f"{API_PREFIX}/applications"
 APPLICATION_PATH = f"{API_PREFIX}/applications/{{vacancy_id}}"
+PROFILE_PATH = f"{API_PREFIX}/profile"
+PROFILE_FIELD_LIMITS = {"skills": 1000, "experience": 1500, "education": 500}
 APPLICATION_STATUSES = ("sent", "interview", "closed")
 APPLICATION_REMIND_DAYS = 3
 COVER_LETTER_PATH = f"{API_PREFIX}/generate_cover_letter"
@@ -416,6 +418,46 @@ def authorized_user(request: web.Request) -> int | None:
     return verify_init_data(request.app[TOKEN_KEY], init_data) if init_data else None
 
 
+async def get_profile(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        profile = db.get_profile(user_id)
+    finally:
+        db.close()
+    return _json({"ok": True, "profile": profile or dict.fromkeys(PROFILE_FIELD_LIMITS, "")})
+
+
+async def save_profile(request: web.Request) -> web.Response:
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "тело должно быть JSON")
+    if not isinstance(body, dict):
+        return _error(400, "тело должно быть объектом")
+    values = {}
+    for field, limit in PROFILE_FIELD_LIMITS.items():
+        raw = body.get(field, "")
+        if not isinstance(raw, str):
+            return _error(400, f"{field}: нужна строка")
+        if len(raw.strip()) > limit:
+            return _error(400, f"{field}: не длиннее {limit} символов")
+        values[field] = raw.strip()
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        saved = db.save_profile(user_id, **values)
+    finally:
+        db.close()
+    if not saved:
+        return _error(404, "сначала пройдите онбординг в боте")
+    return _json({"ok": True, "profile": values})
+
+
 async def admin_monitor(request: web.Request) -> web.Response:
     user_id = authorized_user(request)
     if user_id is None:
@@ -532,13 +574,18 @@ async def generate_cover_letter(request: web.Request) -> web.Response:
     db = DB(request.app[DB_PATH_KEY])
     try:
         vacancy = db.get_vacancy(vacancy_id)
+        profile = db.get_profile(request[PREMIUM_USER_KEY]) or {}
     finally:
         db.close()
     if vacancy is None:
         return _error(404, "вакансия не найдена")
     letter = await cover_letter.generate(
         cover_letter.LetterSource(
-            title=vacancy.title, company=vacancy.company, description=vacancy.description
+            title=vacancy.title,
+            company=vacancy.company,
+            description=vacancy.description,
+            skills=profile.get("skills", ""),
+            experience=profile.get("experience", ""),
         )
     )
     return _json({"ok": True, "vacancy_id": vacancy_id, "letter": letter})
@@ -808,6 +855,8 @@ def register(
     application.router.add_post(ADMIN_MONITOR_PATH, admin_monitor)
     application.router.add_post(AUTH_PATH, auth)
     application.router.add_post(SETTINGS_PATH, save_settings)
+    application.router.add_get(PROFILE_PATH, get_profile)
+    application.router.add_post(PROFILE_PATH, save_profile)
     application.router.add_get(VACANCIES_PATH, vacancies)
     application.router.add_get(FAVORITES_PATH, favorites)
     application.router.add_get(REFERRALS_PATH, referrals)
