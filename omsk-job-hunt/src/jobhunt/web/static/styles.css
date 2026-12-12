@@ -835,6 +835,17 @@ body {
   box-shadow: none;
 }
 
+:root:not(.dark) .theme-option {
+  color: #475569;
+  background: transparent;
+}
+
+:root:not(.dark) .theme-option.is-active {
+  color: #0f172a;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.12);
+}
+
 /* Онбординг шторки: шаги лежат стопкой, двигаются только transform и opacity. */
 .onboarding {
   opacity: 0;

@@ -26,7 +26,30 @@ def test_card_surface_and_text_colors_are_explicit_for_both_themes():
     assert ":root.dark {" in CSS
     assert "--card-bg: #18181b;" in CSS
     assert "--card-bg: #ffffff;" in CSS
+    assert ":root:not(.dark) .theme-option.is-active" in CSS
+    assert ".dark .theme-option.is-active" in CSS
     assert ".vacancy-summary [data-field=\"salary\"] {\n  color: var(--card-salary);" in CSS
+
+
+def test_tailwind_config_runs_after_tailwind_is_available():
+    tailwind = '<script src="https://cdn.tailwindcss.com"></script>'
+    config = '<script src="tailwind-config.js"></script>'
+    assert tailwind in HTML and config in HTML
+    assert HTML.index(tailwind) < HTML.index(config)
+    assert 'src="https://cdn.tailwindcss.com" defer' not in HTML
+
+
+def test_theme_bootstrap_and_switch_remain_connected():
+    config = (STATIC / "tailwind-config.js").read_text(encoding="utf-8")
+    APP = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "darkMode: 'class'" in config
+    assert "document.documentElement.classList.toggle('dark', dark)" in config
+    assert "applyScheme();" in config
+    assert "function setTheme(mode)" in APP
+    assert "applyScheme();\n  syncThemeSwitch();" in APP
+    assert "data-theme=\"light\"" in HTML
+    assert "data-theme=\"dark\"" in HTML
+    assert "data-theme=\"system\"" in HTML
 
 
 def test_generated_dist_matches_mobile_card_source():
