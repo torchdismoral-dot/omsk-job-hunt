@@ -47,7 +47,21 @@ def test_webapp_dist_is_rebuilt_from_static():
 def test_profile_improve_button_and_undo_are_wired():
     assert re.search(r'<button id="profile-improve" type="button"[^>]*>✨ Улучшить с ИИ</button>', HTML)
     assert 'id="profile-improve-review"' in HTML and 'id="profile-improve-undo"' in HTML
-    assert "call('/api/profile/improve', {}, 'POST', LETTER_TIMEOUT_MS)" in JS
+    assert "call('/api/profile/improve', body, 'POST', LETTER_TIMEOUT_MS)" in JS
     assert "$('profile-improve').addEventListener('click', improveCandidate)" in JS
+    assert "failure.timedOut = error && error.name === 'TimeoutError'" in JS
+    assert "Запрос занял слишком много времени" in JS
     assert "$('profile-improve-undo').addEventListener('click', undoImprove)" in JS
+
+
+def test_loading_skeleton_and_swipe_controls_are_present():
+    assert 'class="feed-skeleton"' in HTML
+    assert 'id="feed-gesture-hint"' in HTML
+    assert 'id="undo-skip"' in HTML
+    assert 'id="undo-skip-wrap"' in HTML
+    assert 'data-skip aria-label="Пропустить вакансию"' in HTML
+    assert "skip.addEventListener('click', () => skipVacancy(item, card))" in JS
+    assert 'card.setPointerCapture(pointerId)' in JS
+    assert 'function undoSkip()' in JS
+    assert "data-detail=\"salary\"" in HTML and "data-detail=\"city\"" in HTML
     assert "hideImproveReview();\n    haptic();\n    showToast('Профиль сохранен')" in JS

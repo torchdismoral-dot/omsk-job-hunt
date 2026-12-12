@@ -522,10 +522,22 @@ async def improve_profile(request: web.Request) -> web.Response:
         db.close()
     if profile is None:
         return _error(404, "сначала пройдите онбординг в боте")
-    if not (profile["skills"].strip() or profile["experience"].strip()):
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "тело должно быть JSON")
+    if not isinstance(body, dict):
+        return _error(400, "тело должно быть объектом")
+    skills = body.get("skills", profile["skills"])
+    experience = body.get("experience", profile["experience"])
+    if not isinstance(skills, str) or not isinstance(experience, str):
+        return _error(400, "навыки и опыт должны быть строками")
+    if len(skills.strip()) > PROFILE_FIELD_LIMITS["skills"] or len(experience.strip()) > PROFILE_FIELD_LIMITS["experience"]:
+        return _error(400, "проверьте длину навыков и опыта")
+    if not (skills.strip() or experience.strip()):
         return _error(400, "заполните навыки или опыт перед улучшением")
     try:
-        improved = await profile_ai.improve(profile["skills"], profile["experience"])
+        improved = await profile_ai.improve(skills.strip(), experience.strip())
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
         log.warning("Улучшение профиля не удалось: %s", error)
         return _error(503, "ИИ сейчас недоступен, попробуйте позже")

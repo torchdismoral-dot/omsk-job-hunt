@@ -6,9 +6,11 @@
   <meta name="color-scheme" content="light dark">
   <title>OmWork — вакансии</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="preconnect" href="https://telegram.org">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.tailwindcss.com" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
   <script src="tailwind-config.js"></script>
   <script src="app.js" defer></script>
 </head>
@@ -29,10 +31,9 @@
     </header>
 
     <main class="app-content flex-1">
-      <section id="state-loading" class="space-y-3 pt-2" aria-live="polite">
-        <div class="h-36 animate-pulse rounded-3xl bg-slate-200 dark:bg-zinc-900"></div>
-        <div class="h-36 animate-pulse rounded-3xl bg-slate-200 dark:bg-zinc-900"></div>
-        <div class="h-36 animate-pulse rounded-3xl bg-slate-200 dark:bg-zinc-900"></div>
+      <section id="state-loading" class="space-y-3 pt-2" aria-live="polite" aria-label="Загружаем вакансии">
+        <article class="feed-skeleton" aria-hidden="true"><span class="skeleton-line skeleton-company"></span><span class="skeleton-line skeleton-title"></span><span class="skeleton-line skeleton-salary"></span><span class="skeleton-action"></span></article>
+        <article class="feed-skeleton" aria-hidden="true"><span class="skeleton-line skeleton-company"></span><span class="skeleton-line skeleton-title"></span><span class="skeleton-line skeleton-salary"></span><span class="skeleton-action"></span></article>
       </section>
 
       <section id="state-no-bot" hidden class="flex min-h-[70vh] flex-col items-center justify-center text-center">
@@ -70,6 +71,12 @@
 
       <section id="state-feed" hidden>
         <p id="count" class="mb-3 px-1 text-sm text-slate-500 dark:text-zinc-400" aria-live="polite"></p>
+        <div id="feed-gesture-hint" hidden class="mb-3 flex items-center justify-between gap-3 rounded-2xl bg-slate-100 px-4 py-3 text-sm dark:bg-white/5">
+          <span>← Пропустить · → В избранное</span>
+        </div>
+        <div id="undo-skip-wrap" hidden class="mb-3 flex justify-end">
+          <button id="undo-skip" type="button" class="shrink-0 font-bold text-orange-500">Вернуть</button>
+        </div>
         <div id="feed-empty" hidden class="flex flex-col items-center py-16 text-center">
           <h2 id="feed-empty-title" class="text-xl font-bold tracking-tight">Ничего не нашлось</h2>
           <p id="feed-empty-text" class="mt-3 max-w-xs text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Сними часть фильтров или поменяй настройки в боте.</p>
@@ -429,23 +436,26 @@
 
   <template id="card-template">
     <article class="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-white/5 dark:bg-zinc-900 dark:shadow-black/40">
-      <div class="flex items-start">
-        <button type="button" data-toggle aria-expanded="false" class="flex min-w-0 flex-1 flex-col gap-3 p-5 text-left transition active:bg-slate-50 dark:active:bg-white/5">
-          <div class="flex items-start justify-between gap-3">
-            <span data-field="company" class="min-w-0 truncate text-sm font-medium text-slate-500 dark:text-zinc-400"></span>
+      <div class="vacancy-heading">
+        <button type="button" data-toggle aria-expanded="false" class="vacancy-summary text-left transition active:bg-slate-50 dark:active:bg-white/5">
+          <div class="flex min-w-0 items-center gap-2">
+            <span data-field="company" class="min-w-0 flex-1 truncate text-sm font-medium text-slate-500 dark:text-zinc-400"></span>
             <span data-field="remote" hidden class="shrink-0 rounded-full bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-600 dark:text-sky-400">Удалёнка</span>
           </div>
-          <h3 data-field="title" class="text-lg font-bold leading-snug tracking-tight"></h3>
-          <div class="flex items-end justify-between gap-3">
-            <span data-field="salary" class="text-base font-bold text-emerald-600 dark:text-emerald-400"></span>
-            <span data-field="meta" class="min-w-0 truncate text-xs text-slate-500 dark:text-zinc-500"></span>
+          <h3 data-field="title" class="mt-3 text-lg font-bold leading-snug tracking-tight [overflow-wrap:anywhere]"></h3>
+          <div class="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span data-field="salary" class="salary-value min-w-0 text-base font-bold text-emerald-600 dark:text-emerald-400"></span>
+            <span data-field="meta" class="min-w-0 text-xs text-slate-500 dark:text-zinc-500"></span>
           </div>
-          <svg data-chevron class="mx-auto h-4 w-4 text-slate-400 transition-transform duration-300 dark:text-zinc-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          <svg data-chevron class="mx-auto mt-3 h-4 w-4 text-slate-400 transition-transform duration-300 dark:text-zinc-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </button>
-        <button type="button" data-applied aria-pressed="false" aria-label="Отметить отклик" class="applied mt-4 mr-1 grid h-11 shrink-0 place-items-center rounded-full px-3 text-xs font-semibold transition active:scale-90">Откликнулся</button>
-        <button type="button" data-favorite aria-pressed="false" aria-label="В избранное" class="favorite mr-3 mt-4 grid h-11 w-11 shrink-0 place-items-center rounded-full transition active:scale-90">
+        <div class="vacancy-actions">
+          <button type="button" data-skip aria-label="Пропустить вакансию" class="skip-vacancy grid h-11 shrink-0 place-items-center rounded-full px-3 text-xs font-semibold transition active:scale-90">Пропустить</button>
+          <button type="button" data-applied aria-pressed="false" aria-label="Отметить отклик" class="applied grid h-11 shrink-0 place-items-center rounded-full px-3 text-xs font-semibold transition active:scale-90">Откликнулся</button>
+          <button type="button" data-favorite aria-pressed="false" aria-label="В избранное" class="favorite grid h-11 w-11 shrink-0 place-items-center rounded-full transition active:scale-90">
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.9 1-1.1a5.5 5.5 0 0 0 0-7.7z"/></svg>
         </button>
+        </div>
       </div>
       <div class="px-5 pb-5">
         <a data-field="link-top" hidden target="_blank" rel="noopener noreferrer" class="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 text-[15px] font-bold text-white shadow-lg shadow-accent/30 ring-1 ring-white/20 transition active:scale-[0.98]">
@@ -456,6 +466,12 @@
       <div data-collapse inert>
         <div>
           <div class="space-y-4 border-t border-slate-100 px-5 pb-5 pt-4 dark:border-white/5">
+            <div class="grid grid-cols-2 gap-3 text-sm">
+              <div class="rounded-2xl bg-slate-50 p-3 dark:bg-white/5"><p class="text-xs text-slate-500 dark:text-zinc-400">Зарплата</p><p data-detail="salary" class="mt-1 font-bold text-emerald-600 dark:text-emerald-400"></p></div>
+              <div class="rounded-2xl bg-slate-50 p-3 dark:bg-white/5"><p class="text-xs text-slate-500 dark:text-zinc-400">Город</p><p data-detail="city" class="mt-1 font-semibold"></p></div>
+              <div class="rounded-2xl bg-slate-50 p-3 dark:bg-white/5"><p class="text-xs text-slate-500 dark:text-zinc-400">Формат</p><p data-detail="format" class="mt-1 font-semibold"></p></div>
+              <div class="rounded-2xl bg-slate-50 p-3 dark:bg-white/5"><p class="text-xs text-slate-500 dark:text-zinc-400">Опубликована</p><p data-detail="date" class="mt-1 font-semibold"></p></div>
+            </div>
             <p data-field="description" class="whitespace-pre-line text-sm leading-relaxed text-slate-600 dark:text-zinc-300"></p>
             <a data-field="link" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 text-[15px] font-bold text-white shadow-lg shadow-accent/30 ring-1 ring-white/20 transition active:scale-[0.98]">
               <span>Открыть на hh.ru</span>

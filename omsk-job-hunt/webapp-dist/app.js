@@ -24,6 +24,9 @@ let initData = '';
 let options = null;
 let requestSeq = 0;
 let tab = 'feed';
+const skippedVacancies = new Set();
+let lastSkippedVacancy = null;
+let lastSwipeAnnounce = 0;
 let premium = false;
 let toastTimer = 0;
 let profile = null;
@@ -74,7 +77,9 @@ function errorText(error) {
   if (error instanceof ApiError && error.status === 401) {
     return 'Сессия устарела. Закрой шторку и открой её заново из чата.';
   }
+  if (error instanceof ApiError && error.detail) return error.detail;
   if (error instanceof ApiError) return SERVER_ERROR;
+  if (error && error.timedOut) return 'Запрос занял слишком много времени. Попробуйте ещё раз.';
   return NETWORK_ERROR;
 }
 
@@ -93,13 +98,18 @@ async function call(path, body, method, timeout = REQUEST_TIMEOUT_MS) {
   try {
     response = await fetch(API_BASE + path, options);
   } catch (error) {
-    throw new NetworkError();
+    const failure = new NetworkError();
+    failure.timedOut = error && error.name === 'TimeoutError';
+    throw failure;
   }
   if (!response.ok) {
     const error = new ApiError(response.status);
     if (path === MONITOR_PATH && [400, 429, 503].includes(response.status)) {
       const payload = await response.json().catch(() => null);
       if (typeof payload?.error === 'string') error.detail = payload.error;
+    }
+    if (path === '/api/profile/improve' && response.status === 503) {
+      error.detail = 'ИИ сейчас недоступен. Попробуйте ещё раз позже.';
     }
     throw error;
   }
@@ -249,7 +259,7 @@ async function toggleApplied(item, card, button) {
 }
 
 async function toggleFavorite(item, card, button) {
-  if (button.disabled) return;
+  if (button.disabled) return false;
   const next = !item.is_favorite;
   const seq = requestSeq;
   const isCurrent = () => seq === requestSeq && card.isConnected;
@@ -259,16 +269,18 @@ async function toggleFavorite(item, card, button) {
   const path = '/api/favorites/' + encodeURIComponent(item.key);
   try {
     await call(path, null, next ? 'POST' : 'DELETE');
-    if (!isCurrent()) return;
+    if (!isCurrent()) return false;
     haptic();
     if (!next && tab === 'favorites') {
       card.remove();
       syncListState();
     }
+    return true;
   } catch (error) {
     item.is_favorite = !next;
     setFavoriteUi(button, !next);
     if (isCurrent()) $('count').textContent = FAVORITE_ERROR;
+    return false;
   } finally {
     button.disabled = false;
   }
@@ -291,6 +303,10 @@ function buildCard(template, item) {
   }
 
   field('meta').textContent = [item.city, formatDate(item.published_at)].filter(Boolean).join(' · ');
+  card.querySelector('[data-detail="salary"]').textContent = salaryText || 'Не указана';
+  card.querySelector('[data-detail="city"]').textContent = item.city || 'Не указан';
+  card.querySelector('[data-detail="format"]').textContent = item.is_remote ? 'Удалённо' : 'Офис / не указано';
+  card.querySelector('[data-detail="date"]').textContent = formatDate(item.published_at) || 'Не указана';
   const description = plainText(item.description);
   field('description').textContent = description || EMPTY_DESCRIPTION;
   field('description').classList.toggle('italic', !description);
@@ -325,6 +341,9 @@ function buildCard(template, item) {
     if (open) haptic();
   });
 
+  const skip = card.querySelector('[data-skip]');
+  if (skip) skip.addEventListener('click', () => skipVacancy(item, card));
+
   const applied = card.querySelector('[data-applied]');
   setAppliedUi(applied, Boolean(item.application));
   applied.addEventListener('click', () => toggleApplied(item, card, applied));
@@ -336,6 +355,10 @@ function buildCard(template, item) {
   card.querySelectorAll('[data-lock]').forEach((icon) => {
     icon.hidden = premium;
   });
+  if (item.source !== 'direct') {
+    card.dataset.swipeCard = item.key;
+    bindSwipe(card, item);
+  }
   bindLetter(item, card, body);
   const summaryButton = card.querySelector('[data-summary]');
   summaryButton.hidden = !description;
@@ -352,11 +375,135 @@ function syncListState() {
     : '';
 }
 
-function renderList(items, listTab) {
+function buildFeedItems(items, listTab) {
   const template = $('card-template');
-  $('feed-list').replaceChildren(...items.map((item) => item.source === 'direct'
+  const visibleItems = items.filter((item) => listTab !== 'feed' || item.source === 'direct' || !skippedVacancies.has(item.key));
+  return visibleItems.map((item) => item.source === 'direct'
     ? buildDirectCard(item)
-    : buildCard(template, item)));
+    : buildCard(template, item));
+}
+
+function swipeFeedback(text) {
+  const now = Date.now();
+  if (now - lastSwipeAnnounce < TOAST_MS) return;
+  lastSwipeAnnounce = now;
+  $('count').textContent = text;
+}
+
+function skipVacancy(item, card) {
+  if (card.dataset.swipePending) return;
+  card.dataset.swipePending = 'true';
+  skippedVacancies.add(item.key);
+  lastSkippedVacancy = item;
+  card.classList.add('swipe-out-left');
+  window.setTimeout(() => {
+    const wasInFeed = card.parentElement === $('feed-list');
+    if (card.isConnected) card.remove();
+    if (tab === 'feed' && wasInFeed) syncListState();
+    if (tab === 'feed' && card.dataset.swipePending && lastSkippedVacancy === item) {
+      $('count').textContent = 'Вакансия пропущена. Можно вернуть.';
+    }
+  }, 180);
+  $('undo-skip-wrap').hidden = false;
+  haptic();
+}
+
+async function keepVacancy(item, card) {
+  if (card.dataset.swipePending) return;
+  const favorite = card.querySelector('[data-favorite]');
+  if (!favorite || favorite.disabled || favorite.getAttribute('aria-pressed') === 'true') return;
+  card.dataset.swipePending = 'true';
+  const saved = await toggleFavorite(item, card, favorite);
+  if (!saved) {
+    delete card.dataset.swipePending;
+    return;
+  }
+  card.classList.add('swipe-out-right');
+  window.setTimeout(() => {
+    const wasInFeed = card.parentElement === $('feed-list');
+    if (card.isConnected) card.remove();
+    if (tab === 'feed' && wasInFeed) syncListState();
+  }, 180);
+  haptic();
+  swipeFeedback('Добавлено в избранное');
+}
+
+function bindSwipe(card, item) {
+  let startX = 0;
+  let startY = 0;
+  let active = false;
+  let pointerId = null;
+  card.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' || event.target.closest('button, a, input, textarea, select')) return;
+    startX = event.clientX;
+    startY = event.clientY;
+    active = true;
+    pointerId = event.pointerId;
+    card.setPointerCapture(pointerId);
+  });
+  card.addEventListener('pointermove', (event) => {
+    if (!active || event.pointerId !== pointerId) return;
+    const dx = event.clientX - startX;
+    const dy = event.clientY - startY;
+    if (Math.abs(dy) > Math.abs(dx)) {
+      active = false;
+      card.classList.remove('is-dragging');
+      card.style.transform = '';
+      if (card.hasPointerCapture(pointerId)) card.releasePointerCapture(pointerId);
+      pointerId = null;
+      return;
+    }
+    if (Math.abs(dx) < 8) return;
+    card.classList.add('is-dragging');
+    card.style.transform = `translateX(${dx}px) rotate(${dx / 24}deg)`;
+  });
+  const finish = (event) => {
+    if (!active || event.pointerId !== pointerId) return;
+    active = false;
+    if (card.hasPointerCapture(pointerId)) card.releasePointerCapture(pointerId);
+    pointerId = null;
+    const dx = event.clientX - startX;
+    const dy = event.clientY - startY;
+    card.classList.remove('is-dragging');
+    card.style.transform = '';
+    if (Math.abs(dx) < 100 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+    if (dx < 0) skipVacancy(item, card);
+    else keepVacancy(item, card);
+  };
+  card.addEventListener('pointerup', finish);
+  card.addEventListener('pointercancel', (event) => {
+    if (!active || event.pointerId !== pointerId) return;
+    active = false;
+    card.classList.remove('is-dragging');
+    card.style.transform = '';
+    if (card.hasPointerCapture(pointerId)) card.releasePointerCapture(pointerId);
+    pointerId = null;
+  });
+}
+
+function undoSkip() {
+  if (!lastSkippedVacancy || tab !== 'feed') return;
+  const restored = lastSkippedVacancy;
+  skippedVacancies.delete(restored.key);
+  lastSkippedVacancy = null;
+  $('undo-skip-wrap').hidden = true;
+  const isCurrentResult = [...$('feed-list').querySelectorAll('[data-swipe-card]')]
+    .some((card) => card.dataset.swipeCard === restored.key);
+  if (isCurrentResult) {
+    syncListState();
+    return;
+  }
+  const card = buildCard($('card-template'), restored);
+  const first = $('feed-list').firstElementChild;
+  if (first) $('feed-list').insertBefore(card, first);
+  else $('feed-list').append(card);
+  syncListState();
+}
+
+function renderList(items, listTab) {
+  $('feed-list').replaceChildren(...buildFeedItems(items, listTab));
+  $('feed-gesture-hint').hidden = listTab !== 'feed' || !items.length;
+  if (listTab === 'feed') $('undo-skip-wrap').hidden = !lastSkippedVacancy;
   const favoritesTab = listTab === 'favorites';
   const directTab = listTab === 'direct';
   $('feed-empty-title').textContent = directTab ? 'Пока нет прямых вакансий.'
@@ -725,17 +872,26 @@ async function improveCandidate() {
   const improve = $('profile-improve');
   const error = $('profile-error');
   error.hidden = true;
+  const body = {};
+  PROFILE_FIELDS.forEach((field) => {
+    body[field] = $('profile-' + field).value.trim();
+  });
+  if (!body.skills && !body.experience) {
+    error.textContent = 'Сначала заполните навыки или опыт.';
+    error.hidden = false;
+    return;
+  }
   improve.disabled = true;
   improve.textContent = 'ИИ пишет…';
   try {
-    const data = await call('/api/profile/improve', {}, 'POST', LETTER_TIMEOUT_MS);
+    const data = await call('/api/profile/improve', body, 'POST', LETTER_TIMEOUT_MS);
     profileBeforeImprove = Object.fromEntries(PROFILE_FIELDS.map((field) => [field, $('profile-' + field).value]));
     fillProfileForm(data.profile);
     $('profile-improve-review').hidden = false;
     haptic();
   } catch (failure) {
     error.textContent = failure instanceof ApiError && failure.status === 400
-      ? 'Сначала заполните навыки или опыт.'
+      ? (failure.detail || 'Проверьте навыки и опыт профиля.')
       : errorText(failure);
     error.hidden = false;
   } finally {
@@ -2097,6 +2253,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('profile-form').addEventListener('submit', saveCandidate);
   $('profile-improve').addEventListener('click', improveCandidate);
   $('profile-improve-undo').addEventListener('click', undoImprove);
+  $('undo-skip').addEventListener('click', undoSkip);
+  $('undo-skip-wrap').hidden = true;
   $('saved-save').addEventListener('click', saveCurrentSearch);
   $('profile-modal-go').addEventListener('click', goToProfileFromModal);
   $('profile-modal-close').addEventListener('click', closeProfileModal);

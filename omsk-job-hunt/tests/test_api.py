@@ -1806,9 +1806,9 @@ def test_salary_analytics_keyword_requires_premium(tmp_path):
     assert status == 403 and body["error"] == "premium_required"
 
 
-def profile_improve_request(headers=None):
+def profile_improve_request(headers=None, payload=None):
     async def scenario(client):
-        response = await client.post("/api/profile/improve", headers=headers or {}, json={})
+        response = await client.post("/api/profile/improve", headers=headers or {}, json=payload or {})
         return response.status, await response.json()
 
     return scenario
@@ -1832,6 +1832,30 @@ def test_profile_improve_returns_rewritten_fields(tmp_path, monkeypatch):
     assert status == 200
     assert body == {"ok": True, "profile": {"skills": "Excel, 1С", "experience": "Кассир, 2 года"}}
     assert "excel и 1с" in seen["prompt"] and "кассир 2 года" in seen["prompt"]
+
+
+def test_profile_improve_uses_unsaved_form_fields(tmp_path, monkeypatch):
+    from jobhunt.web import profile_ai
+
+    seen = {}
+
+    async def fake_ask(prompt):
+        seen["prompt"] = prompt
+        return '{"skills": "Excel", "experience": "Стажёр"}'
+
+    monkeypatch.setattr(profile_ai, "ask_yandex", fake_ask)
+    db_path = make_db(tmp_path, prefs=UserSettings(user_id=USER_ID))
+    db = DB(db_path)
+    db.save_profile(USER_ID, "старые навыки", "старый опыт", "")
+    db.close()
+    status, body = run_api(db_path, profile_improve_request(
+        auth_header(), {"skills": "новые навыки", "experience": "новый опыт", "education": "колледж"}
+    ))
+    assert status == 200
+    assert body["profile"]["skills"] == "Excel"
+    assert "новые навыки" in seen["prompt"]
+    assert "новый опыт" in seen["prompt"]
+    assert "старые навыки" not in seen["prompt"]
 
 
 def test_profile_improve_requires_registration(tmp_path):
