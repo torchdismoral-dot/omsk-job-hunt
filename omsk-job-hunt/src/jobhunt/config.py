@@ -105,6 +105,10 @@ class SourcesConfig:
     hh_max_pages_remote: int = 12
     hh_delay_ms: int = 1500
     hh_proxy_env: str = "HH_PROXY"
+    # Public t.me/s pages; disabled until channels are configured and verified.
+    telegram_web_enabled: bool = False
+    telegram_channels: tuple[str, ...] = ()
+    telegram_limit: int = 30
 
 
 @dataclass
@@ -278,6 +282,15 @@ def load_config(path: str | Path = "config.yaml") -> Settings:
     sources.hh_max_pages_remote = int(hh.get("max_pages_remote", sources.hh_max_pages_remote))
     sources.hh_delay_ms = int(hh.get("delay_ms", sources.hh_delay_ms))
     sources.hh_proxy_env = str(hh.get("proxy_env", sources.hh_proxy_env))
+
+    telegram = data.get("telegram_web") or {}
+    sources.telegram_web_enabled = bool(telegram.get("enabled", sources.telegram_web_enabled))
+    sources.telegram_channels = tuple(
+        str(channel).strip().lstrip("@")
+        for channel in (telegram.get("channels") or ())
+        if str(channel).strip().lstrip("@")
+    )
+    sources.telegram_limit = max(1, int(telegram.get("limit", sources.telegram_limit)))
 
     search = data.get("search") or {}
     settings.town_omsk = int(search.get("town_omsk", settings.town_omsk))

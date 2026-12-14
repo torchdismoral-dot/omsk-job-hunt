@@ -42,6 +42,23 @@ def write_config(tmp_path, text):
     return path
 
 
+def test_telegram_web_defaults_disabled(tmp_path):
+    sources = load_config(write_config(tmp_path, "# пусто")).sources
+    assert sources.telegram_web_enabled is False
+    assert sources.telegram_channels == ()
+    assert sources.telegram_limit == 30
+
+
+def test_telegram_web_section_parses_channels(tmp_path):
+    settings = load_config(write_config(
+        tmp_path,
+        'telegram_web:\n  enabled: true\n  channels: ["@Omsk_Vakansii", rabota_omsk]\n  limit: 12\n',
+    ))
+    assert settings.sources.telegram_web_enabled is True
+    assert settings.sources.telegram_channels == ("Omsk_Vakansii", "rabota_omsk")
+    assert settings.sources.telegram_limit == 12
+
+
 def test_hh_defaults_without_section(tmp_path, monkeypatch):
     monkeypatch.delenv("HH_PROXY", raising=False)
     settings = load_config(write_config(tmp_path, "# пусто"))

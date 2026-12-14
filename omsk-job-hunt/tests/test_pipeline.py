@@ -167,7 +167,39 @@ def test_refresh_reports_hh_counts(tmp_path, monkeypatch):
     assert stats == {
         "fetched": 1, "relevant": 1, "fresh": 1, "deactivated": 0, "total": 1,
         "superjob_fetched": 0, "trudvsem_fetched": 0, "hh_fetched": 1,
+        "telegram_web_fetched": 0,
     }
+
+
+def test_build_filters_and_deduplicates_telegram_vacancies():
+    from jobhunt.collectors.telegram_channels import to_vacancy
+
+    good = to_vacancy("channel", 1, "https://t.me/channel/1", "Вакансия оператор", None)
+    duplicate = to_vacancy("channel", 1, "https://t.me/channel/1", "Вакансия оператор", None)
+    bad = to_vacancy("channel", 2, "https://t.me/channel/2", "Ищу ночного охранника", None)
+    result = build([], [], Settings(), raw_telegram=[good, duplicate, bad])
+    assert [vacancy.key for vacancy in result] == ["telegram_web:channel/1"]
+
+
+def test_refresh_reports_telegram_counts_and_deduplicates(tmp_path, monkeypatch):
+    from jobhunt import pipeline
+    from jobhunt.collectors.telegram_channels import to_vacancy
+    from jobhunt.db import DB
+
+    vacancy = to_vacancy("channel", 1, "https://t.me/channel/1", "Вакансия оператор", None)
+    monkeypatch.setattr(
+        pipeline, "fetch_raw",
+        lambda settings: pipeline.RawBundle(telegram_web=[vacancy, vacancy]),
+    )
+    db = DB(tmp_path / "telegram.db")
+    try:
+        stats = pipeline.refresh(Settings(), db)
+    finally:
+        db.close()
+    assert stats["telegram_web_fetched"] == 2
+    assert stats["fetched"] == 2
+    assert stats["relevant"] == 1
+    assert stats["fresh"] == 1
 
 
 def test_refresh_passes_hh_error_through(tmp_path, monkeypatch):
@@ -243,6 +275,33 @@ def make_clients(monkeypatch, superjob=None, trudvsem=None, hh=None):
     else:
         monkeypatch.setattr(pipeline.HHClient, "fetch_all", lambda self: list(hh or []))
     return pipeline
+
+
+def test_fetch_raw_skips_disabled_telegram(monkeypatch):
+    from jobhunt import pipeline
+
+    monkeypatch.setattr(
+        pipeline, "scrape_telegram",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("disabled source was called")),
+    )
+    bundle = pipeline.fetch_raw(Settings())
+    assert bundle.telegram_web == []
+    assert "telegram_web" not in bundle.errors
+
+
+def test_fetch_raw_survives_telegram_channel_error(monkeypatch):
+    from jobhunt import pipeline
+
+    settings = Settings()
+    settings.sources.telegram_web_enabled = True
+    settings.sources.telegram_channels = ("broken",)
+    monkeypatch.setattr(
+        pipeline, "scrape_telegram",
+        lambda *args: (_ for _ in ()).throw(RuntimeError("blocked")),
+    )
+    bundle = pipeline.fetch_raw(settings)
+    assert bundle.telegram_web == []
+    assert "blocked" in bundle.errors["telegram_web"]
 
 
 def test_fetch_raw_survives_superjob_error(monkeypatch):

@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from .collectors.telegram_channels import collect as collect_telegram
+from .collectors.telegram_web import scrape as scrape_telegram
 from .config import Settings
 from .db import DB, _now
 from .filters import find_flags, is_relevant
@@ -26,6 +28,7 @@ class RawBundle:
     superjob: list[dict] = field(default_factory=list)
     trudvsem: list[dict] = field(default_factory=list)
     hh: list[dict] = field(default_factory=list)
+    telegram_web: list[Vacancy] = field(default_factory=list)
     hh_error: str | None = None
     errors: dict[str, str] = field(default_factory=dict)
 
@@ -38,7 +41,7 @@ class RawBundle:
 
 
 def evaluate(
-    raw_superjob, raw_trudvsem, settings: Settings, raw_hh=()
+    raw_superjob, raw_trudvsem, settings: Settings, raw_hh=(), raw_telegram=()
 ) -> tuple[list[Vacancy], set[str]]:
     """Подходящие вакансии и ключи полученных, но отброшенных фильтрами."""
     seen: set[str] = set()
@@ -50,6 +53,9 @@ def evaluate(
             vacancy = normalizer(raw)
         except (KeyError, TypeError, ValueError, AttributeError):
             return
+        add_vacancy(vacancy)
+
+    def add_vacancy(vacancy: Vacancy) -> None:
         if vacancy.key in seen:
             return
         seen.add(vacancy.key)
@@ -65,12 +71,14 @@ def evaluate(
         add(from_trudvsem, vac)
     for obj in raw_hh:
         add(from_hh, obj)
+    for vacancy in raw_telegram:
+        add_vacancy(vacancy)
     return result, rejected
 
 
-def build(raw_superjob, raw_trudvsem, settings: Settings, raw_hh=()) -> list[Vacancy]:
-    """Нормализует и фильтрует сырые ответы трёх площадок."""
-    return evaluate(raw_superjob, raw_trudvsem, settings, raw_hh)[0]
+def build(raw_superjob, raw_trudvsem, settings: Settings, raw_hh=(), raw_telegram=()) -> list[Vacancy]:
+    """Нормализует и фильтрует сырые ответы площадок."""
+    return evaluate(raw_superjob, raw_trudvsem, settings, raw_hh, raw_telegram)[0]
 
 
 def _hh_clients(settings: Settings) -> list[HHClient]:
@@ -165,10 +173,28 @@ def _fetch_trudvsem(settings: Settings) -> tuple[list[dict], str | None]:
         return [], f"trudvsem: {error}"
 
 
+def _fetch_telegram(settings: Settings) -> tuple[list[Vacancy], str | None]:
+    cfg = settings.sources
+    if not cfg.telegram_web_enabled or not cfg.telegram_channels:
+        return [], None
+    errors: list[str] = []
+
+    def scrape(channel: str, limit: int):
+        try:
+            return scrape_telegram(channel, limit)
+        except Exception as error:
+            errors.append(f"@{channel}: {error}")
+            raise
+
+    collected = collect_telegram(cfg.telegram_channels, scrape, cfg.telegram_limit)
+    return collected, "; ".join(errors) or None
+
+
 def fetch_raw(settings: Settings) -> RawBundle:
     superjob, superjob_error = _fetch_superjob(settings)
     trudvsem, trudvsem_error = _fetch_trudvsem(settings)
     hh, hh_error = _fetch_hh(settings)
+    telegram_web, telegram_error = _fetch_telegram(settings)
     errors: dict[str, str] = {}
     if superjob_error:
         errors["superjob"] = superjob_error
@@ -176,10 +202,13 @@ def fetch_raw(settings: Settings) -> RawBundle:
         errors["trudvsem"] = trudvsem_error
     if hh_error:
         errors["hh"] = hh_error
+    if telegram_error:
+        errors["telegram_web"] = telegram_error
     return RawBundle(
         superjob=superjob,
         trudvsem=trudvsem,
         hh=hh,
+        telegram_web=telegram_web,
         hh_error=hh_error,
         errors=errors,
     )
@@ -188,7 +217,9 @@ def fetch_raw(settings: Settings) -> RawBundle:
 def refresh(settings: Settings, db: DB) -> dict:
     started_at = _now()
     raw = fetch_raw(settings)
-    vacancies, rejected = evaluate(raw.superjob, raw.trudvsem, settings, raw.hh)
+    vacancies, rejected = evaluate(
+        raw.superjob, raw.trudvsem, settings, raw.hh, raw.telegram_web
+    )
     fresh = 0
     broken = 0
     for vacancy in vacancies:
@@ -200,7 +231,7 @@ def refresh(settings: Settings, db: DB) -> dict:
             log.warning("не сохранилась %s: %s", vacancy.key, error)
     deactivated = db.deactivate(rejected)
     stats = {
-        "fetched": len(raw.superjob) + len(raw.trudvsem) + len(raw.hh),
+        "fetched": len(raw.superjob) + len(raw.trudvsem) + len(raw.hh) + len(raw.telegram_web),
         "relevant": len(vacancies),
         "fresh": fresh,
         "deactivated": deactivated,
@@ -208,6 +239,7 @@ def refresh(settings: Settings, db: DB) -> dict:
         "superjob_fetched": len(raw.superjob),
         "trudvsem_fetched": len(raw.trudvsem),
         "hh_fetched": len(raw.hh),
+        "telegram_web_fetched": len(raw.telegram_web),
     }
     errors = raw.all_errors()
     if raw.hh_error:

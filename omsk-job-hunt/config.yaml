@@ -25,6 +25,13 @@ hh:
   # Резидентный прокси нужен, только если hh начнёт отдавать 403/капчу с IP Amvera.
   proxy_env: HH_PROXY
 
+# Публичные t.me/s страницы (без Telegram API-ключа). Источник выключен,
+# пока не проверены каналы; Telegram-посты сохраняются в общей ленте.
+telegram_web:
+  enabled: false
+  channels: []
+  limit: 30
+
 search:
   town_omsk: 17
   remote_keywords: [помощник, оператор, младший, стажёр, junior, поддержка]
