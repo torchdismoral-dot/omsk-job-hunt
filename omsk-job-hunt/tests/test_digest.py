@@ -105,7 +105,7 @@ def test_digest_job_refreshes_and_sends(tmp_path):
     db.save_user_settings(UserSettings(user_id=42))
     db.close()
 
-    def fake_refresh(settings, db):
+    def fake_refresh(settings, db, freelance_only=False):
         db.upsert(V(1))
         return {"total": 1}
 
@@ -124,7 +124,7 @@ def test_digest_job_survives_failed_refresh(tmp_path):
     db.save_user_settings(UserSettings(user_id=42))
     db.close()
 
-    def broken_refresh(settings, db):
+    def broken_refresh(settings, db, freelance_only=False):
         raise RuntimeError("SuperJob недоступен")
 
     bot = FakeBot()
@@ -138,7 +138,7 @@ def test_refresh_job_returns_stats(tmp_path):
     path = str(tmp_path / "t.db")
     DB(path).close()
 
-    def fake_refresh(settings, db):
+    def fake_refresh(settings, db, freelance_only=False):
         return {"fetched": 3, "fresh": 1}
 
     stats = asyncio.run(refresh_job(Settings(), path, refresh_fn=fake_refresh))
@@ -181,7 +181,7 @@ def test_ensure_database_collects_when_base_pusta(tmp_path):
     path = str(tmp_path / "t.db")
     calls = []
 
-    def fake_refresh(settings, db):
+    def fake_refresh(settings, db, freelance_only=False):
         calls.append(1)
         db.upsert(V(1))
         return {"fetched": 1, "fresh": 1, "total": 1}
@@ -198,7 +198,7 @@ def test_ensure_database_rechecks_after_first_attempt(tmp_path):
     path = str(tmp_path / "t.db")
     calls = []
 
-    def empty_refresh(settings, db):
+    def empty_refresh(settings, db, freelance_only=False):
         calls.append(1)
         return {"fetched": 0, "fresh": 0, "total": 0}
 

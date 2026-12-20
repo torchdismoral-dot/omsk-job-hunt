@@ -14,6 +14,7 @@ from .direct import build_direct_router
 from .donations import build_donate_router
 from .employer import build_employer_router
 from .feed import send_slice
+from .freelance import build_freelance_router
 from .help import build_help_router
 from .keyboards import MODE_LABELS, main_menu_keyboard
 from .moderation import build_moderation_router
@@ -46,6 +47,7 @@ def build_router(
     router.include_router(build_donate_router(settings, db_path))
     router.include_router(build_referral_router())
     router.include_router(build_saved_router(settings, db_path))
+    router.include_router(build_freelance_router(settings, db_path))
     router.include_router(build_help_router(settings))
 
     def prefs_for(user_id: int):

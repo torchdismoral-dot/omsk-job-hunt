@@ -32,6 +32,18 @@ telegram_web:
   channels: []
   limit: 30
 
+# Фриланс-раздел: заказы вместо найма. kwork_enabled — собирать ленту заказов
+# Kwork (публичные данные, без логина). categories — какие наши категории
+# показывать: texts, design, dev, smm, other. channels — Telegram-каналы
+# с заказами (публичные t.me/s страницы), посты с формулировками «нужно
+# сделать», «ищу исполнителя» и т.п.
+freelance:
+  kwork_enabled: true
+  categories: [texts, design, dev, smm, other]
+  channels:
+    - digitaltender  # DIGITAL Tender: разовые digital-проекты
+    - zakaz_design   # Заказы на дизайн: отбираем проекты, не вакансии
+
 search:
   town_omsk: 17
   remote_keywords: [помощник, оператор, младший, стажёр, junior, поддержка]

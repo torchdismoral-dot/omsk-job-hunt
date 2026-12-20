@@ -3,7 +3,8 @@ from datetime import datetime, timedelta, timezone
 from jobhunt.bot.referrals import REFERRAL_DAYS, invite_link, parse_referrer
 from jobhunt.db import DB, UserSettings
 
-NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+# «Сейчас» динамическое: фиксированная дата устарела, и премиум «истёк» на ровном месте.
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
 
 def make_db(tmp_path):

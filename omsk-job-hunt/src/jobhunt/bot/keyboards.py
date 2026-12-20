@@ -30,7 +30,8 @@ def main_menu_keyboard(
     donate = InlineKeyboardButton(text="❤️ Поддержать проект", callback_data="donate")
     help_button = InlineKeyboardButton(text="ℹ️ Все команды", callback_data="help")
     saved = InlineKeyboardButton(text="📌 Мои подборки", callback_data="sv:list")
-    rows = [modes, [settings, digest], [saved, donate], [help_button]]
+    freelance = InlineKeyboardButton(text="🧰 Фриланс", callback_data="fl:open")
+    rows = [modes, [settings, digest], [saved, freelance], [donate, help_button]]
     # Кнопка шторки только при настроенном WEBAPP_URL: Telegram открывает
     # Mini App исключительно по HTTPS, пустой адрес сломал бы кнопку.
     if webapp_url:
@@ -150,3 +151,48 @@ def salary_keyboard(current: int) -> InlineKeyboardMarkup:
         for value in SALARY_CHOICES
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def freelance_categories_keyboard(selected=()) -> InlineKeyboardMarkup:
+    """Мультивыбор категорий фриланса, как сферы в онбординге."""
+    chosen = set(selected)
+    from ..collectors.kwork import CATEGORY_LABELS
+
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=("✅ " if key in chosen else "⬜ ") + label,
+                callback_data=f"fl:cat:{key}",
+            )
+        ]
+        for key, label in CATEGORY_LABELS.items()
+        if key != "other"
+    ]
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=("✅ " if "other" in chosen else "⬜ ") + CATEGORY_LABELS["other"],
+                callback_data="fl:cat:other",
+            )
+        ]
+    )
+    rows.append([InlineKeyboardButton(text="Готово", callback_data="fl:cat:done")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def freelance_more_keyboard(next_offset: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="Показать ещё", callback_data=f"fl:more:{next_offset}")]]
+    )
+
+
+def freelance_open_keyboard(items) -> InlineKeyboardMarkup | None:
+    """Кнопки «открыть заказ» — по одной строке на заказ со ссылкой."""
+    rows = []
+    for index, vacancy in items:
+        if vacancy.url:
+            from ..collectors.kwork import category_for_source
+
+            label = "🔗 " + str(index)
+            rows.append([InlineKeyboardButton(text=label, url=vacancy.url)])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None

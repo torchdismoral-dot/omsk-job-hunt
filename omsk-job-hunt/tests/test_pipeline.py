@@ -157,7 +157,7 @@ def test_refresh_reports_hh_counts(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         pipeline, "fetch_raw",
-        lambda settings: pipeline.RawBundle(hh=[fake_hh()]),
+        lambda settings, freelance_only=False: pipeline.RawBundle(hh=[fake_hh()]),
     )
     db = DB(tmp_path / "r.db")
     try:
@@ -167,7 +167,7 @@ def test_refresh_reports_hh_counts(tmp_path, monkeypatch):
     assert stats == {
         "fetched": 1, "relevant": 1, "fresh": 1, "deactivated": 0, "total": 1,
         "superjob_fetched": 0, "trudvsem_fetched": 0, "hh_fetched": 1,
-        "telegram_web_fetched": 0,
+        "telegram_web_fetched": 0, "freelance_fetched": 0,
     }
 
 
@@ -189,7 +189,7 @@ def test_refresh_reports_telegram_counts_and_deduplicates(tmp_path, monkeypatch)
     vacancy = to_vacancy("channel", 1, "https://t.me/channel/1", "Вакансия оператор", None)
     monkeypatch.setattr(
         pipeline, "fetch_raw",
-        lambda settings: pipeline.RawBundle(telegram_web=[vacancy, vacancy]),
+        lambda settings, freelance_only=False: pipeline.RawBundle(telegram_web=[vacancy, vacancy]),
     )
     db = DB(tmp_path / "telegram.db")
     try:
@@ -208,7 +208,7 @@ def test_refresh_passes_hh_error_through(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         pipeline, "fetch_raw",
-        lambda settings: pipeline.RawBundle(hh_error="hh: HTTP 403 на /search/vacancy"),
+        lambda settings, freelance_only=False: pipeline.RawBundle(hh_error="hh: HTTP 403 на /search/vacancy"),
     )
     db = DB(tmp_path / "e.db")
     try:
@@ -274,6 +274,9 @@ def make_clients(monkeypatch, superjob=None, trudvsem=None, hh=None):
         monkeypatch.setattr(pipeline.HHClient, "fetch_all", hh)
     else:
         monkeypatch.setattr(pipeline.HHClient, "fetch_all", lambda self: list(hh or []))
+    # Фриланс в этих тестах не участвует: Kwork ходит в сеть — подменяем сбор
+    # пустым, чтобы тесты fetch_raw были детерминированными и быстрыми.
+    monkeypatch.setattr(pipeline, "kwork_collect_category", lambda *a, **kw: [])
     return pipeline
 
 
@@ -367,7 +370,7 @@ def test_refresh_saves_what_survived(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         pipeline, "fetch_raw",
-        lambda settings: pipeline.RawBundle(
+        lambda settings, freelance_only=False: pipeline.RawBundle(
             superjob=[fake_superjob()],
             errors={"trudvsem": "trudvsem: HTTP 500"},
         ),
@@ -388,7 +391,7 @@ def test_refresh_returns_stats_when_all_sources_failed(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         pipeline, "fetch_raw",
-        lambda settings: pipeline.RawBundle(errors={"superjob": "нет ключа"}),
+        lambda settings, freelance_only=False: pipeline.RawBundle(errors={"superjob": "нет ключа"}),
     )
     db = DB(tmp_path / "a.db")
     try:
@@ -406,7 +409,7 @@ def test_refresh_counts_every_source_separately(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         pipeline, "fetch_raw",
-        lambda settings: pipeline.RawBundle(
+        lambda settings, freelance_only=False: pipeline.RawBundle(
             superjob=[fake_superjob(), fake_superjob(id=2)],
             trudvsem=[{"id": 3}],
             hh=[fake_hh()],
@@ -429,7 +432,7 @@ def test_refresh_records_run_history(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         pipeline, "fetch_raw",
-        lambda settings: pipeline.RawBundle(hh=[fake_hh()], hh_error="hh: HTTP 403"),
+        lambda settings, freelance_only=False: pipeline.RawBundle(hh=[fake_hh()], hh_error="hh: HTTP 403"),
     )
     db = DB(tmp_path / "h.db")
     try:
@@ -451,7 +454,7 @@ def test_refresh_survives_one_broken_row(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         pipeline, "fetch_raw",
-        lambda settings: pipeline.RawBundle(
+        lambda settings, freelance_only=False: pipeline.RawBundle(
             superjob=[fake_superjob(), fake_superjob(id=2)],
         ),
     )
@@ -492,7 +495,7 @@ def test_refresh_deactivates_vacancy_that_fails_filters_now(tmp_path, monkeypatc
     db.upsert(fake_superjob_vacancy(id=2))
     monkeypatch.setattr(
         pipeline, "fetch_raw",
-        lambda settings: pipeline.RawBundle(
+        lambda settings, freelance_only=False: pipeline.RawBundle(
             superjob=[fake_superjob(id=1), fake_superjob(id=2, town={"id": 1, "title": "Москва"}, address="Москва")]
         ),
     )
@@ -508,3 +511,52 @@ def fake_superjob_vacancy(**kw):
     from jobhunt.normalize import from_superjob
 
     return from_superjob(fake_superjob(**kw))
+
+
+def test_freelance_bypasses_job_filters_but_keeps_stop_words():
+    from jobhunt.collectors.tg_freelance import replace_source
+    from jobhunt.normalize import Vacancy
+
+    order = replace_source(
+        Vacancy(
+            key="x", source="telegram_web", source_id="c/1",
+            title="Нужен верстальщик", url="u",
+            description="Сделать лендинг, бюджет 8000 руб",
+        )
+    )
+    banned = replace_source(
+        Vacancy(
+            key="y", source="telegram_web", source_id="c/2",
+            title="Реклама 1xbet", url="u", description="продаж курсов",
+        )
+    )
+    result = build([], [], Settings(), raw_freelance=[order, banned])
+    keys = [vacancy.key for vacancy in result]
+    # Заказ проходит без города/опыта/порога ЗП; стоп-слово «продаж» отбрасывает второй.
+    assert "tg_freelance:c/1" in keys
+    assert "tg_freelance:c/2" not in keys
+
+
+def test_refresh_saves_freelance_and_reports_count(tmp_path, monkeypatch):
+    from jobhunt import pipeline
+    from jobhunt.collectors.kwork import to_vacancy as kwork_to_vacancy
+    from jobhunt.db import DB
+
+    order = kwork_to_vacancy(
+        {"id": 77, "status": "active", "name": "Сделать бота", "priceLimit": "3000",
+         "date_create": "2026-12-19 10:00:00", "category_id": 41,
+         "user": {"username": "u1"}}
+    )
+    assert order is not None
+    monkeypatch.setattr(
+        pipeline, "fetch_raw",
+        lambda settings, freelance_only=False: pipeline.RawBundle(freelance=[order]),
+    )
+    db = DB(tmp_path / "f.db")
+    try:
+        stats = pipeline.refresh(Settings(), db)
+    finally:
+        db.close()
+    assert stats["freelance_fetched"] == 1
+    assert stats["fetched"] == 1
+    assert stats["fresh"] == 1

@@ -3,10 +3,13 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from .collectors.kwork import iter_ids as kwork_iter_ids
+from .collectors.kwork import collect_category as kwork_collect_category
+from .collectors.tg_freelance import collect as tg_freelance_collect
 from .collectors.telegram_channels import collect as collect_telegram
 from .collectors.telegram_web import scrape as scrape_telegram
 from .config import Settings
-from .db import DB, _now
+from .db import DB, FREELANCE_SOURCES, _now
 from .filters import find_flags, is_relevant
 from .hh import HHClient, HHError
 from .normalize import Vacancy, from_hh, from_superjob, from_trudvsem
@@ -29,6 +32,7 @@ class RawBundle:
     trudvsem: list[dict] = field(default_factory=list)
     hh: list[dict] = field(default_factory=list)
     telegram_web: list[Vacancy] = field(default_factory=list)
+    freelance: list[Vacancy] = field(default_factory=list)
     hh_error: str | None = None
     errors: dict[str, str] = field(default_factory=dict)
 
@@ -41,9 +45,21 @@ class RawBundle:
 
 
 def evaluate(
-    raw_superjob, raw_trudvsem, settings: Settings, raw_hh=(), raw_telegram=()
+    raw_superjob, raw_trudvsem, settings: Settings, raw_hh=(), raw_telegram=(),
+    raw_freelance=(),
 ) -> tuple[list[Vacancy], set[str]]:
-    """Подходящие вакансии и ключи полученных, но отброшенных фильтрами."""
+    # None вместо списка — «источник не собирался», удобно в partial-прогонах.
+    raw_superjob = raw_superjob if raw_superjob is not None else ()
+    raw_trudvsem = raw_trudvsem if raw_trudvsem is not None else ()
+    raw_hh = raw_hh if raw_hh is not None else ()
+    raw_telegram = raw_telegram if raw_telegram is not None else ()
+    raw_freelance = raw_freelance if raw_freelance is not None else ()
+    """Подходящие вакансии и ключи полученных, но отброшенных фильтрами.
+
+    Фриланс (kwork/tg_freelance) идёт мимо job-фильтров: это заказы без
+    города и опыта, у них своя вкладка. Стоп-слова применяются — мусор
+    («1xbet», «без оплаты») выбрасывать тоже нужно.
+    """
     seen: set[str] = set()
     result: list[Vacancy] = []
     rejected: set[str] = set()
@@ -54,6 +70,17 @@ def evaluate(
         except (KeyError, TypeError, ValueError, AttributeError):
             return
         add_vacancy(vacancy)
+
+    def add_freelance(vacancy: Vacancy) -> None:
+        if vacancy.key in seen:
+            return
+        seen.add(vacancy.key)
+        # Только стоп-слова; город/опыт/порог ЗП к заказам фриланса не применяются.
+        vacancy.red_flags = find_flags(vacancy, settings.filters.stop_words)
+        if not vacancy.red_flags:
+            result.append(vacancy)
+        else:
+            rejected.add(vacancy.key)
 
     def add_vacancy(vacancy: Vacancy) -> None:
         if vacancy.key in seen:
@@ -73,12 +100,17 @@ def evaluate(
         add(from_hh, obj)
     for vacancy in raw_telegram:
         add_vacancy(vacancy)
+    for order in raw_freelance:
+        add_freelance(order)
     return result, rejected
 
 
-def build(raw_superjob, raw_trudvsem, settings: Settings, raw_hh=(), raw_telegram=()) -> list[Vacancy]:
+def build(
+    raw_superjob, raw_trudvsem, settings: Settings, raw_hh=(), raw_telegram=(),
+    raw_freelance=(),
+) -> list[Vacancy]:
     """Нормализует и фильтрует сырые ответы площадок."""
-    return evaluate(raw_superjob, raw_trudvsem, settings, raw_hh, raw_telegram)[0]
+    return evaluate(raw_superjob, raw_trudvsem, settings, raw_hh, raw_telegram, raw_freelance)[0]
 
 
 def _hh_clients(settings: Settings) -> list[HHClient]:
@@ -190,11 +222,58 @@ def _fetch_telegram(settings: Settings) -> tuple[list[Vacancy], str | None]:
     return collected, "; ".join(errors) or None
 
 
-def fetch_raw(settings: Settings) -> RawBundle:
+def _fetch_freelance(settings: Settings) -> tuple[list[Vacancy], str | None]:
+    """Фриланс: заказы Kwork + посты из Telegram-каналов заказов.
+
+    Источник необязательный: отказ Kwork не должен мешать сбору вакансий.
+    """
+    cfg = settings.sources
+    if not cfg.kwork_enabled and not cfg.freelance_channels:
+        return [], None
+    errors: list[str] = []
+    orders: list[Vacancy] = []
+    seen: set[str] = set()
+
+    if cfg.kwork_enabled:
+        for category_id in kwork_iter_ids(cfg.kwork_categories):
+            try:
+                found = kwork_collect_category(category_id)
+            except Exception as error:  # сеть/разметка — живём дальше без источника
+                log.warning("kwork c=%s пропущен: %s", category_id, error)
+                errors.append(f"kwork c={category_id}: {error}")
+                continue
+            for vacancy in found:
+                if vacancy.key not in seen:
+                    seen.add(vacancy.key)
+                    orders.append(vacancy)
+
+    if cfg.freelance_channels:
+        def scrape(channel: str, limit: int):
+            try:
+                return scrape_telegram(channel, limit)
+            except Exception as error:
+                errors.append(f"freelance @{channel}: {error}")
+                raise
+
+        for order in tg_freelance_collect(cfg.freelance_channels, scrape, cfg.telegram_limit):
+            if order.key not in seen:
+                seen.add(order.key)
+                orders.append(order)
+
+    return orders, "; ".join(errors) or None
+
+
+def fetch_raw(settings: Settings, freelance_only: bool = False) -> RawBundle:
+    """Сбор источников. freelance_only — быстрый прогон только фриланса."""
+    if freelance_only:
+        freelance, freelance_error = _fetch_freelance(settings)
+        errors = {"freelance": freelance_error} if freelance_error else {}
+        return RawBundle(freelance=freelance, errors=errors)
     superjob, superjob_error = _fetch_superjob(settings)
     trudvsem, trudvsem_error = _fetch_trudvsem(settings)
     hh, hh_error = _fetch_hh(settings)
     telegram_web, telegram_error = _fetch_telegram(settings)
+    freelance, freelance_error = _fetch_freelance(settings)
     errors: dict[str, str] = {}
     if superjob_error:
         errors["superjob"] = superjob_error
@@ -204,21 +283,27 @@ def fetch_raw(settings: Settings) -> RawBundle:
         errors["hh"] = hh_error
     if telegram_error:
         errors["telegram_web"] = telegram_error
+    if freelance_error:
+        errors["freelance"] = freelance_error
     return RawBundle(
         superjob=superjob,
         trudvsem=trudvsem,
         hh=hh,
         telegram_web=telegram_web,
+        freelance=freelance,
         hh_error=hh_error,
         errors=errors,
     )
 
 
-def refresh(settings: Settings, db: DB) -> dict:
+def refresh(settings: Settings, db: DB, freelance_only: bool = False) -> dict:
     started_at = _now()
-    raw = fetch_raw(settings)
+    raw = fetch_raw(settings, freelance_only=freelance_only)
     vacancies, rejected = evaluate(
         raw.superjob, raw.trudvsem, settings, raw.hh, raw.telegram_web
+    )
+    freelance_vacancies, freelance_rejected = evaluate(
+        None, None, settings, (), (), raw.freelance
     )
     fresh = 0
     broken = 0
@@ -229,10 +314,20 @@ def refresh(settings: Settings, db: DB) -> dict:
         except Exception as error:  # одна битая строка не роняет весь прогон
             broken += 1
             log.warning("не сохранилась %s: %s", vacancy.key, error)
-    deactivated = db.deactivate(rejected)
+    for order in freelance_vacancies:
+        try:
+            if db.upsert(order):
+                fresh += 1
+        except Exception as error:
+            broken += 1
+            log.warning("не сохранился заказ фриланса %s: %s", order.key, error)
+    deactivated = db.deactivate(rejected | freelance_rejected)
     stats = {
-        "fetched": len(raw.superjob) + len(raw.trudvsem) + len(raw.hh) + len(raw.telegram_web),
-        "relevant": len(vacancies),
+        "fetched": (
+            len(raw.superjob) + len(raw.trudvsem) + len(raw.hh)
+            + len(raw.telegram_web) + len(raw.freelance)
+        ),
+        "relevant": len(vacancies) + len(freelance_vacancies),
         "fresh": fresh,
         "deactivated": deactivated,
         "total": db.count(),
@@ -240,6 +335,7 @@ def refresh(settings: Settings, db: DB) -> dict:
         "trudvsem_fetched": len(raw.trudvsem),
         "hh_fetched": len(raw.hh),
         "telegram_web_fetched": len(raw.telegram_web),
+        "freelance_fetched": len(raw.freelance),
     }
     errors = raw.all_errors()
     if raw.hh_error:

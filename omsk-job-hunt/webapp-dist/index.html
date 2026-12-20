@@ -89,6 +89,25 @@
         <div id="feed-list" class="space-y-3 transition-opacity duration-200"></div>
       </section>
 
+      <section id="state-freelance" hidden class="space-y-4 pb-48 pt-2" aria-label="Фриланс">
+        <div id="freelance-welcome" hidden class="rounded-3xl border border-slate-200 bg-white p-5 dark:border-white/5 dark:bg-zinc-900">
+          <h2 class="text-lg font-bold tracking-tight">🧰 Фриланс — заказы вместо найма</h2>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-zinc-400">Заказы с биржи Kwork и из Telegram-каналов: их берут без собеседований — сделал и сдал. Подходит, чтобы заработать между вакансиями или попробовать себя в деле.</p>
+          <p class="mt-3 text-sm font-semibold">Выбери темы, которые интересны:</p>
+          <div id="freelance-cats" role="group" aria-label="Категории заказов" class="mt-3 flex flex-wrap gap-2"></div>
+          <button id="freelance-cats-done" type="button" class="mt-4 w-full rounded-2xl bg-slate-900 px-6 py-3 text-sm font-semibold text-white transition active:scale-[0.98] dark:bg-white dark:text-ink">Показать заказы</button>
+        </div>
+        <div id="freelance-toolbar" hidden class="flex items-center justify-between gap-3">
+          <p id="freelance-count" class="px-1 text-sm text-slate-500 dark:text-zinc-400" aria-live="polite"></p>
+          <button id="freelance-edit-cats" type="button" class="shrink-0 font-bold text-orange-500">Категории</button>
+        </div>
+        <div id="freelance-list" class="space-y-3"></div>
+        <div id="freelance-empty" hidden class="flex flex-col items-center py-16 text-center">
+          <h2 class="text-xl font-bold tracking-tight">Пока нет заказов</h2>
+          <p class="mt-3 max-w-xs text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Свежие заказы появляются постоянно — загляни позже или добавь категорию «Другое».</p>
+        </div>
+      </section>
+
       <section id="state-profile" hidden class="space-y-4">
         <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-accent to-accent-soft p-6 text-white shadow-xl shadow-accent/30">
           <div class="absolute -right-8 -top-8 h-32 w-32 rounded-full bg-white/10 blur-2xl" aria-hidden="true"></div>
@@ -296,6 +315,10 @@
       <button type="button" data-tab="direct" class="tab">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h1m4 0h1m-6 4h1m4 0h1m-5 10v-6h4v6"/></svg>
         <span>Прямые</span>
+      </button>
+      <button type="button" data-tab="freelance" class="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10.5 12 4l8.5 6.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg>
+        <span>Фриланс</span>
       </button>
       <button type="button" data-tab="favorites" class="tab">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.3.9-4.5 4.4 1 6.2-5.6-3-5.6 3 1-6.2-4.5-4.4 6.3-.9L12 3Z"/></svg>

@@ -1898,3 +1898,94 @@ def test_parse_improved_rejects_non_json_and_wrong_shape():
     assert parse_improved('{"skills": 1, "experience": "x"}') is None
     assert parse_improved('["skills"]') is None
     assert parse_improved('{"skills": " a ", "experience": "b"}') == {"skills": "a", "experience": "b"}
+
+
+def test_freelance_requires_authorization(tmp_path):
+    db_path = make_db(tmp_path, vacancies=[V(1)])
+
+    async def scenario(client):
+        response = await client.get("/api/freelance")
+        return response.status
+
+    assert run_api(db_path, scenario) == 401
+
+
+def test_freelance_returns_orders_and_onboarding_state(tmp_path):
+    from jobhunt.normalize import Vacancy as Vc
+
+    db_path = make_db(tmp_path, vacancies=[V(1)])
+    db = DB(db_path)
+    try:
+        db.upsert(Vc(key="kwork:41/9", source="kwork", source_id="41/9", title="Сделать бота",
+                     salary_from=5000, is_remote=True, url="https://kwork.ru/p/9",
+                     published_at="2026-12-19 10:00:00", description="Нужен бот"))
+        db.upsert(Vc(key="superjob:50", source="superjob", source_id="50", title="Офисная",
+                     salary_from=50000, city="Омск", url="https://example.org/50"))
+    finally:
+        db.close()
+
+    async def scenario(client):
+        response = await client.get(
+            "/api/freelance", headers={"Authorization": f"tma {init_data()}"}
+        )
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 200
+    assert body["onboarded"] is False
+    assert body["categories"] == []
+    assert body["count"] == 1  # только фриланс, вакансия superjob не попала
+    item = body["items"][0]
+    assert item["freelance_category"] == "dev"
+    assert item["source"] == "kwork"
+    assert set(body["category_labels"]) == {"texts", "design", "dev", "smm", "other"}
+
+
+def test_freelance_save_categories_and_reread(tmp_path):
+    db_path = make_db(tmp_path, vacancies=[])
+
+    async def scenario(client):
+        post = await client.post(
+            "/api/freelance",
+            headers={"Authorization": f"tma {init_data()}"},
+            json={"categories": ["dev", "  design ", "bogus", "dev"]},
+        )
+        post_status, post_body = post.status, await post.json()
+        get = await client.get("/api/freelance", headers={"Authorization": f"tma {init_data()}"})
+        return post_status, post_body, await get.json()
+
+    post_status, post_body, get_body = run_api(db_path, scenario)
+    assert post_status == 200
+    assert post_body["categories"] == ["dev", "design"]  # дубликат и мусор отброшены
+    assert get_body["onboarded"] is True
+    assert get_body["categories"] == ["dev", "design"]
+
+
+def test_freelance_save_rejects_empty_categories(tmp_path):
+    db_path = make_db(tmp_path, vacancies=[])
+
+    async def scenario(client):
+        response = await client.post(
+            "/api/freelance",
+            headers={"Authorization": f"tma {init_data()}"},
+            json={"categories": []},
+        )
+        return response.status, await response.json()
+
+    status, body = run_api(db_path, scenario)
+    assert status == 400
+    assert "категорию" in body["error"]
+
+
+def test_freelance_save_requires_json_categories_list(tmp_path):
+    db_path = make_db(tmp_path, vacancies=[])
+
+    async def scenario(client):
+        response = await client.post(
+            "/api/freelance",
+            headers={"Authorization": f"tma {init_data()}"},
+            json={"categories": "dev"},
+        )
+        return response.status
+
+    assert run_api(db_path, scenario) == 400

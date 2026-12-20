@@ -56,7 +56,7 @@ def message_update(bot, update_id, text, user=USER):
 def harness(tmp_path, monkeypatch):
     calls = []
 
-    def fake_refresh(settings, db):
+    def fake_refresh(settings, db, freelance_only=False):
         db.conn.execute("SELECT COUNT(*) FROM vacancies").fetchone()  # соединение живо
         calls.append((settings, db, threading.get_ident()))
         return {"fetched": 10, "relevant": 5, "fresh": 3, "total": 211}
@@ -147,7 +147,7 @@ def test_summary_text_warns_when_hh_blocked():
 
 
 def test_admin_sees_hh_counters(tmp_path, monkeypatch):
-    def fake_refresh(settings, db):
+    def fake_refresh(settings, db, freelance_only=False):
         return {"fetched": 20, "relevant": 15, "fresh": 7, "total": 300, "hh_fetched": 12}
 
     monkeypatch.setattr(admin, "refresh", fake_refresh)

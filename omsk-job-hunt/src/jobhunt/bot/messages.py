@@ -10,7 +10,14 @@ from ..render import details_text, money_text
 
 MAX_MESSAGE = 4000
 PER_MESSAGE = 8
-SITE_NAMES = {"hh": "hh.ru", "superjob": "SuperJob", "trudvsem": "trudvsem.ru"}
+SITE_NAMES = {
+    "hh": "hh.ru",
+    "superjob": "SuperJob",
+    "trudvsem": "trudvsem.ru",
+    "kwork": "Kwork",
+    "tg_freelance": "Telegram",
+    "telegram_web": "Telegram",
+}
 
 
 class Page(NamedTuple):

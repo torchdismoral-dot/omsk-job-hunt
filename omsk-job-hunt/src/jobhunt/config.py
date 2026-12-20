@@ -84,6 +84,10 @@ class FilterConfig:
     max_distance_km: float = 150.0
 
 
+# Валидные ключи наших фриланс-категорий (см. collectors/kwork.py CATEGORY_KEYS).
+KWORK_CATEGORY_KEYS = frozenset({"texts", "design", "dev", "smm", "other"})
+
+
 @dataclass
 class SourcesConfig:
     superjob_base_url: str = "https://api.superjob.ru/2.0"
@@ -109,6 +113,10 @@ class SourcesConfig:
     telegram_web_enabled: bool = False
     telegram_channels: tuple[str, ...] = ()
     telegram_limit: int = 30
+    # Фриланс: заказы Kwork + посты из Telegram-каналов заказов.
+    kwork_enabled: bool = True
+    kwork_categories: tuple[str, ...] = ("texts", "design", "dev", "smm", "other")
+    freelance_channels: tuple[str, ...] = ()
 
 
 @dataclass
@@ -133,6 +141,9 @@ class Settings:
     top_n: int = 10
     digest_hours: int = 48
     refresh_hour: int = 9
+    # Фриланс: сбор каждые N часов и один утренний пуш новых заказов.
+    freelance_refresh_hours: int = 3
+    freelance_push_hour: int = 9
     polling_timeout: int = DEFAULT_POLLING_TIMEOUT
     poll_delay: float = 0.0
     admin_id: int | None = None
@@ -292,6 +303,19 @@ def load_config(path: str | Path = "config.yaml") -> Settings:
     )
     sources.telegram_limit = max(1, int(telegram.get("limit", sources.telegram_limit)))
 
+    freelance = data.get("freelance") or {}
+    sources.kwork_enabled = bool(freelance.get("kwork_enabled", sources.kwork_enabled))
+    sources.kwork_categories = tuple(
+        str(key).strip().lower()
+        for key in (freelance.get("categories") or sources.kwork_categories)
+        if str(key).strip().lower() in KWORK_CATEGORY_KEYS
+    ) or sources.kwork_categories
+    sources.freelance_channels = tuple(
+        str(channel).strip().lstrip("@").lower()
+        for channel in (freelance.get("channels") or ())
+        if str(channel).strip().lstrip("@")
+    )
+
     search = data.get("search") or {}
     settings.town_omsk = int(search.get("town_omsk", settings.town_omsk))
     settings.remote_keywords = tuple(search.get("remote_keywords") or ())
@@ -323,6 +347,13 @@ def load_config(path: str | Path = "config.yaml") -> Settings:
     bot = data.get("bot") or {}
     settings.digest_hours = int(bot.get("digest_hours", settings.digest_hours))
     settings.refresh_hour = int(bot.get("refresh_hour", settings.refresh_hour))
+    freelance_bot = data.get("freelance") or {}
+    settings.freelance_refresh_hours = max(
+        1, int(freelance_bot.get("refresh_hours", settings.freelance_refresh_hours))
+    )
+    settings.freelance_push_hour = int(
+        freelance_bot.get("push_hour", settings.freelance_push_hour)
+    )
     settings.polling_timeout = int(
         parse_seconds(bot.get("polling_timeout"), settings.polling_timeout)
     )

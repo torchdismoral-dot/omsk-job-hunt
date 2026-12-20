@@ -4,7 +4,7 @@ const API_BASE = 'https://omwork-moralcode.msk1.amvera.tech';
 const REQUEST_TIMEOUT_MS = 15000;
 const LETTER_TIMEOUT_MS = 40000;
 const MONITOR_PATH = '/api/admin/monitor';
-const STATES = ['loading', 'error', 'feed', 'profile', 'analytics', 'monitor', 'no-bot', 'demo'];
+const STATES = ['loading', 'error', 'feed', 'profile', 'analytics', 'monitor', 'freelance', 'no-bot', 'demo'];
 const BOT_LINK = 'https://t.me/omwork_bot';
 const PREMIUM_PRICE = 'Купить за 100 ₽';
 const PAYMENT_ERROR = 'Не удалось открыть оплату. Попробуй ещё раз.';
@@ -728,6 +728,124 @@ function syncFilterBar() {
     chip.classList.toggle('is-active', on);
     chip.setAttribute('aria-pressed', String(on));
   });
+}
+
+const FREELANCE_CATEGORY_LABELS = {
+  texts: '✍️ Тексты и переводы',
+  design: '🎨 Дизайн',
+  dev: '💻 Сайты, боты и код',
+  smm: '📱 Соцсети и реклама',
+  other: '📦 Другое',
+};
+const FREELANCE_STORE = { chosen: new Set(), onboarded: false };
+
+function showFreelance() {
+  showState('freelance');
+  loadFreelance();
+}
+
+async function loadFreelance() {
+  const seq = ++requestSeq;
+  try {
+    const data = await call('/api/freelance');
+    if (seq !== requestSeq || tab !== 'freelance') return;
+    FREELANCE_STORE.onboarded = Boolean(data.onboarded);
+    FREELANCE_STORE.chosen = new Set(data.categories || []);
+    renderFreelance(data);
+  } catch (error) {
+    if (seq === requestSeq) showError(errorText(error));
+  }
+}
+
+function renderFreelanceCats() {
+  const wrap = $('freelance-cats');
+  wrap.replaceChildren();
+  Object.entries(FREELANCE_CATEGORY_LABELS).forEach(([key, label]) => {
+    const chosen = FREELANCE_STORE.chosen.has(key);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.setAttribute('aria-pressed', String(chosen));
+    chip.textContent = (chosen ? '✅ ' : '⬜ ') + label;
+    chip.className = 'rounded-2xl px-4 py-2.5 text-sm font-semibold ring-1 transition active:scale-[0.98] '
+      + (chosen
+        ? 'bg-slate-900 text-white ring-slate-900 dark:bg-white dark:text-ink dark:ring-white'
+        : 'bg-slate-100 text-slate-700 ring-transparent dark:bg-white/5 dark:text-zinc-200');
+    chip.addEventListener('click', () => {
+      if (FREELANCE_STORE.chosen.has(key)) FREELANCE_STORE.chosen.delete(key);
+      else FREELANCE_STORE.chosen.add(key);
+      haptic();
+      renderFreelanceCats();
+    });
+    wrap.append(chip);
+  });
+}
+
+function renderFreelance(data) {
+  const onboarding = !data.onboarded;
+  $('freelance-welcome').hidden = !onboarding;
+  $('freelance-toolbar').hidden = onboarding;
+  if (onboarding) {
+    renderFreelanceCats();
+    return;
+  }
+  const items = data.items || [];
+  const wanted = FREELANCE_STORE.chosen;
+  const visible = wanted.size
+    ? items.filter((item) => wanted.has(item.freelance_category))
+    : items;
+  $('freelance-count').textContent = `${visible.length} ${plural(visible.length, 'заказ', 'заказа', 'заказов')}`;
+  const list = $('freelance-list');
+  list.replaceChildren(...visible.map(buildFreelanceCard));
+  $('freelance-empty').hidden = visible.length > 0;
+}
+
+function buildFreelanceCard(item) {
+  const card = document.createElement('article');
+  card.className = 'overflow-hidden rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900';
+
+  const tag = document.createElement('p');
+  tag.className = 'text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-zinc-500';
+  tag.textContent = FREELANCE_CATEGORY_LABELS[item.freelance_category] || 'Заказ';
+
+  const title = document.createElement('h3');
+  title.className = 'mt-1.5 text-lg font-bold leading-snug tracking-tight';
+  title.textContent = item.title || 'Заказ';
+
+  const meta = document.createElement('p');
+  meta.className = 'mt-1.5 text-sm font-bold text-emerald-600 dark:text-emerald-400';
+  const salaryText = formatSalary(item.salary || {});
+  meta.textContent = salaryText || 'Бюджет не указан';
+
+  const date = document.createElement('p');
+  date.className = 'mt-1 text-xs text-slate-500 dark:text-zinc-500';
+  date.textContent = [item.company, formatDate(item.published_at)].filter(Boolean).join(' · ');
+
+  const description = plainText(item.description);
+  let snippet = null;
+  if (description) {
+    snippet = document.createElement('p');
+    snippet.className = 'mt-3 text-sm leading-relaxed text-slate-600 dark:text-zinc-300';
+    snippet.textContent = description.length > 220 ? description.slice(0, 219) + '…' : description;
+  }
+
+  const open = document.createElement('a');
+  open.className = 'mt-4 flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 text-[15px] font-bold text-white shadow-lg shadow-accent/30 ring-1 ring-white/20 transition active:scale-[0.98]';
+  open.href = isHttps(item.url) ? item.url : '#';
+  if (!isHttps(item.url)) { open.removeAttribute('href'); open.setAttribute('aria-disabled', 'true'); }
+  open.innerHTML = '<span>Открыть заказ</span>';
+  open.addEventListener('click', (event) => {
+    if (!isHttps(item.url)) { event.preventDefault(); return; }
+    const app = webApp();
+    if (app && typeof app.openLink === 'function') {
+      event.preventDefault();
+      app.openLink(item.url);
+    }
+  });
+
+  card.append(tag, title, meta, date);
+  if (snippet) card.append(snippet);
+  card.append(open);
+  return card;
 }
 
 function syncTabs() {
@@ -1736,6 +1854,10 @@ function switchTab(name) {
     showAnalytics();
     return;
   }
+  if (name === 'freelance') {
+    showFreelance();
+    return;
+  }
   showState('loading');
   loadList();
 }
@@ -2215,6 +2337,23 @@ document.addEventListener('DOMContentLoaded', () => {
   $('refresh').addEventListener('click', refreshView);
   $('retry').addEventListener('click', refreshView);
   $('open-analytics').addEventListener('click', () => switchTab('analytics'));
+  $('freelance-cats-done').addEventListener('click', async () => {
+    if (!FREELANCE_STORE.chosen.size) {
+      haptic();
+      $('freelance-cats-done').textContent = 'Выбери хотя бы одну тему';
+      window.setTimeout(() => { $('freelance-cats-done').textContent = 'Показать заказы'; }, 1800);
+      return;
+    }
+    haptic();
+    await call('/api/freelance', { categories: [...FREELANCE_STORE.chosen] }, 'POST').catch(() => {});
+    FREELANCE_STORE.onboarded = true;
+    loadFreelance();
+  });
+  $('freelance-edit-cats').addEventListener('click', () => {
+    $('freelance-welcome').hidden = false;
+    $('freelance-toolbar').hidden = true;
+    renderFreelanceCats();
+  });
   $('analytics-search').addEventListener('input', onKeywordInput);
   $('analytics-back').addEventListener('click', () => {
     switchTab('profile');

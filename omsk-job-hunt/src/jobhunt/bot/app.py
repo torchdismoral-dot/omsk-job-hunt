@@ -31,6 +31,9 @@ from ..config import (
     load_dotenv,
 )
 from ..db import DB, persistence_warning
+import html
+
+from ..collectors.kwork import category_for_source
 from ..pipeline import refresh
 from ..web.server import ApiDeps, start_webapp, stop_webapp
 from .digest import send_digests
@@ -48,6 +51,9 @@ from .storage import SQLiteStorage
 RETRY_SECONDS = 15.0
 DIGEST_MINUTE = 5
 SAVED_PUSH_HOUR = 10
+FREELANCE_PUSH_HOUR = 9
+FREELANCE_PUSH_MINUTE = 35
+FREELANCE_PAGE = 5
 BOT_TZ = ZoneInfo("Asia/Omsk")
 log = logging.getLogger(__name__)
 
@@ -158,14 +164,19 @@ async def poll_forever(
             await asyncio.sleep(delay)
 
 
-async def refresh_job(settings: Settings, db_path: str, refresh_fn=refresh) -> dict | None:
+async def refresh_job(
+    settings: Settings,
+    db_path: str,
+    refresh_fn=refresh,
+    freelance_only: bool = False,
+) -> dict | None:
     """Ежедневное обновление базы вакансий."""
 
     def run_refresh():
         # SQLite-соединение живёт в том же потоке, где и работа с ним
         db = DB(db_path)
         try:
-            return refresh_fn(settings, db)
+            return refresh_fn(settings, db, freelance_only=freelance_only)
         finally:
             db.close()
 
@@ -234,6 +245,55 @@ async def digest_job(bot: Bot, settings: Settings, db_path: str, refresh_fn=refr
         sent = await send_digests(bot, db, settings)
         log.info("дайджест: отправлено вакансий %s", sent)
         return sent
+    finally:
+        db.close()
+
+
+def _freelance_money(vacancy) -> str:
+    if vacancy.salary_from:
+        return f"от {vacancy.salary_from:,}".replace(",", " ") + " ₽"
+    return "Бюджет не указан"
+
+
+async def freelance_digest_job(bot: Bot, settings: Settings, db_path: str) -> int:
+    """Утренний пуш новых заказов фриланса по категориям пользователя.
+
+    Раз в день (Алексей: пуши по фрилансу — только раз): краткий список,
+    дальше — в раздел /freelance или в шторку.
+    """
+    db = DB(db_path)
+    try:
+        sent_total = 0
+        for user_id in db.freelance_recipients():
+            categories, _ = db.freelance_prefs(user_id)
+            wanted = set(categories)
+            orders = [
+                order for order in db.unsent_freelance(user_id)
+                if not order.red_flags and category_for_source(order.source_id) in wanted
+            ]
+            if not orders:
+                continue
+            window = orders[:FREELANCE_PAGE]
+            lines = ["🧰 <b>Новые заказы фриланса</b>", ""]
+            for index, order in enumerate(window, start=1):
+                price = _freelance_money(order)
+                lines.append(f"<b>{index}. {html.escape(order.title)}</b>")
+                lines.append(f"{html.escape(price)} — {order.url}")
+            extra = len(orders) - len(window)
+            if extra > 0:
+                lines.append("")
+                lines.append(f"…и ещё {extra}: /freelance")
+            try:
+                await bot.send_message(
+                    user_id, "\n".join(lines),
+                    disable_web_page_preview=True,
+                )
+                db.mark_freelance_sent([o.key for o in window], user_id)
+                sent_total += len(window)
+            except Exception:
+                log.exception("фриланс-пуш для %s не ушёл", user_id)
+        log.info("фриланс-пуш: отправлено заказов %s", sent_total)
+        return sent_total
     finally:
         db.close()
 
@@ -401,6 +461,25 @@ async def main() -> None:
         hour=SAVED_PUSH_HOUR,
         minute=0,
         args=[bot, db_path],
+        coalesce=True,
+        max_instances=1,
+        misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        refresh_job,
+        "interval",
+        hours=settings.freelance_refresh_hours,
+        args=[settings, db_path, refresh, True],
+        coalesce=True,
+        max_instances=1,
+        misfire_grace_time=1800,
+    )
+    scheduler.add_job(
+        freelance_digest_job,
+        "cron",
+        hour=settings.freelance_push_hour,
+        minute=FREELANCE_PUSH_MINUTE,
+        args=[bot, settings, db_path],
         coalesce=True,
         max_instances=1,
         misfire_grace_time=3600,

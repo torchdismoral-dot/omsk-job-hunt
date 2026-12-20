@@ -19,6 +19,7 @@ from aiohttp import web
 from telethon.errors import RPCError
 
 from ..bot.contacts import contact_kind
+from ..collectors.kwork import CATEGORY_LABELS, category_for_source
 from ..bot.keyboards import SALARY_CHOICES
 from ..bot.monitor import MonitorInputError, MonitorService, MonitorUnavailable
 from ..bot.prefs import (
@@ -54,6 +55,8 @@ APPLICATION_PATH = f"{API_PREFIX}/applications/{{vacancy_id}}"
 PROFILE_PATH = f"{API_PREFIX}/profile"
 PROFILE_IMPROVE_PATH = f"{API_PREFIX}/profile/improve"
 PROFILE_FIELD_LIMITS = {"skills": 1000, "experience": 1500, "education": 500}
+FREELANCE_PATH = f"{API_PREFIX}/freelance"
+FREELANCE_LIMIT = 60
 SAVED_SEARCHES_PATH = f"{API_PREFIX}/saved_searches"
 SAVED_SEARCH_PATH = f"{API_PREFIX}/saved_searches/{{search_id}}"
 SAVED_SEARCH_NAME_LIMIT = 60
@@ -1080,6 +1083,68 @@ async def preflight(request: web.Request) -> web.Response:
     return web.Response(status=204, headers=CORS_HEADERS)
 
 
+VALID_FREELANCE_CATEGORIES = frozenset(CATEGORY_LABELS)
+
+
+async def freelance(request: web.Request) -> web.Response:
+    """Свежие заказы фриланса + категории и статус входа пользователя."""
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    settings = request.app[SETTINGS_KEY]
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        categories, onboarded = db.freelance_prefs(user_id)
+        orders = [order for order in db.freelance_items() if not order.red_flags]
+        saved = db.favorite_keys(user_id)
+        applied = db.application_statuses(user_id)
+        items = []
+        for order in orders:
+            item = vacancy_json(order, order.key in saved)
+            item["application"] = applied.get(order.key)
+            item["freelance_category"] = category_for_source(order.source_id)
+            items.append(item)
+    finally:
+        db.close()
+    return _json(
+        {
+            "user_id": user_id,
+            "onboarded": onboarded,
+            "categories": list(categories),
+            "category_labels": CATEGORY_LABELS,
+            "count": len(items),
+            "items": items[:FREELANCE_LIMIT],
+        }
+    )
+
+
+async def save_freelance(request: web.Request) -> web.Response:
+    """Сохраняет выбранные категории и помечает вход в раздел."""
+    user_id = authorized_user(request)
+    if user_id is None:
+        return _error(401, "нужен Authorization: tma <initData>")
+    try:
+        body = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return _error(400, "ожидается JSON")
+    raw_categories = body.get("categories") if isinstance(body, dict) else None
+    if not isinstance(raw_categories, list):
+        return _error(400, "categories: ожидается список")
+    categories = []
+    for raw in raw_categories:
+        key = str(raw).strip().lower()
+        if key in VALID_FREELANCE_CATEGORIES and key not in categories:
+            categories.append(key)
+    if not categories:
+        return _error(400, "выбери хотя бы одну категорию")
+    db = DB(request.app[DB_PATH_KEY])
+    try:
+        db.save_freelance_prefs(user_id, categories, True)
+    finally:
+        db.close()
+    return _json({"ok": True, "categories": categories})
+
+
 def register(
     application: web.Application,
     bot_token: str,
@@ -1108,6 +1173,8 @@ def register(
     application.router.add_post(SAVED_SEARCHES_PATH, create_saved_search)
     application.router.add_delete(SAVED_SEARCH_PATH, remove_saved_search)
     application.router.add_get(VACANCIES_PATH, vacancies)
+    application.router.add_get(FREELANCE_PATH, freelance)
+    application.router.add_post(FREELANCE_PATH, save_freelance)
     application.router.add_get(DEMO_VACANCIES_PATH, demo_vacancies)
     application.router.add_get(FAVORITES_PATH, favorites)
     application.router.add_get(REFERRALS_PATH, referrals)

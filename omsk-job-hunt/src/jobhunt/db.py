@@ -157,6 +157,14 @@ CREATE TABLE IF NOT EXISTS saved_searches (
 
 CREATE INDEX IF NOT EXISTS saved_searches_by_user ON saved_searches (user_id);
 
+CREATE TABLE IF NOT EXISTS freelance_prefs (
+  user_id     INTEGER PRIMARY KEY,
+  categories  TEXT NOT NULL DEFAULT '[]',
+  onboarded   INTEGER NOT NULL DEFAULT 0,
+  digest_enabled INTEGER NOT NULL DEFAULT 1,
+  updated_at  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS applications (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id     INTEGER NOT NULL,
@@ -298,6 +306,9 @@ OMSK_TZ = ZoneInfo("Asia/Omsk")
 def _omsk_day(now: datetime | None = None) -> str:
     return (now or datetime.now(OMSK_TZ)).astimezone(OMSK_TZ).date().isoformat()
 
+
+FREELANCE_SOURCES = ("kwork", "tg_freelance")
+_FREELANCE_SOURCES_SQL = ", ".join("?" for _ in FREELANCE_SOURCES)
 
 FIELDS = (
     "key", "source", "source_id", "title", "company", "salary_from", "salary_to",
@@ -595,18 +606,78 @@ class DB:
 
     def all(self) -> list[Vacancy]:
         rows = self.conn.execute(
-            "SELECT * FROM vacancies WHERE active = 1 ORDER BY published_at DESC"
+            "SELECT * FROM vacancies WHERE active = 1 AND source NOT IN "
+            f"({', '.join(repr(s) for s in FREELANCE_SOURCES)}) "
+            "ORDER BY published_at DESC"
         ).fetchall()
         return [self._to_vacancy(row) for row in rows]
 
+    def freelance_items(self, limit: int = 200) -> list[Vacancy]:
+        """Свежие заказы фриланса: kwork + Telegram-каналы, новые раньше."""
+        if limit <= 0:
+            return []
+        rows = self.conn.execute(
+            "SELECT * FROM vacancies WHERE active = 1 AND source IN "
+            f"({_FREELANCE_SOURCES_SQL}) ORDER BY first_seen_at DESC LIMIT ?",
+            (*FREELANCE_SOURCES, limit),
+        ).fetchall()
+        return [self._to_vacancy(row) for row in rows]
+
+    def freelance_prefs(self, user_id: int) -> tuple[tuple[str, ...], bool]:
+        """(категории пользователя, прошёл ли вход в раздел)."""
+        row = self.conn.execute(
+            "SELECT categories, onboarded FROM freelance_prefs WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return (), False
+        return _words(row["categories"]), bool(row["onboarded"])
+
+    def save_freelance_prefs(self, user_id: int, categories, onboarded: bool) -> None:
+        self.conn.execute(
+            """INSERT INTO freelance_prefs (user_id, categories, onboarded, updated_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (user_id) DO UPDATE SET
+                 categories = excluded.categories,
+                 onboarded = excluded.onboarded,
+                 updated_at = excluded.updated_at""",
+            (user_id, json.dumps(list(categories), ensure_ascii=False), int(onboarded), _now()),
+        )
+        self.conn.commit()
+
+    def mark_freelance_sent(self, keys, user_id: int) -> None:
+        """Фриланс показывает свой «показано» — поверх sent_vacancies."""
+        self.mark_sent(keys, user_id)
+
+    def unsent_freelance(self, user_id: int) -> list[Vacancy]:
+        rows = self.conn.execute(
+            f"""SELECT * FROM vacancies
+                WHERE active = 1 AND source IN ({_FREELANCE_SOURCES_SQL}) AND key NOT IN (
+                  SELECT vacancy_id FROM sent_vacancies WHERE user_id = ?
+                )
+                ORDER BY first_seen_at DESC""",
+            (*FREELANCE_SOURCES, user_id),
+        ).fetchall()
+        return [self._to_vacancy(row) for row in rows]
+
+    def freelance_recipients(self) -> list[int]:
+        """Участники фриланс-рассылки, не отключившие уведомления бота."""
+        rows = self.conn.execute(
+            """SELECT f.user_id FROM freelance_prefs AS f
+               LEFT JOIN user_settings AS u ON u.user_id = f.user_id
+               WHERE f.onboarded = 1 AND COALESCE(u.digest_enabled, 1) = 1
+               ORDER BY f.user_id"""
+        ).fetchall()
+        return [row["user_id"] for row in rows]
+
     def unsent(self, user_id: int) -> list[Vacancy]:
         rows = self.conn.execute(
-            """SELECT * FROM vacancies
-               WHERE active = 1 AND key NOT IN (
+            f"""SELECT * FROM vacancies
+               WHERE active = 1 AND source NOT IN ({_FREELANCE_SOURCES_SQL}) AND key NOT IN (
                  SELECT vacancy_id FROM sent_vacancies WHERE user_id = ?
                )
                ORDER BY published_at DESC""",
-            (user_id,),
+            (*FREELANCE_SOURCES, user_id),
         ).fetchall()
         return [self._to_vacancy(row) for row in rows]
 
