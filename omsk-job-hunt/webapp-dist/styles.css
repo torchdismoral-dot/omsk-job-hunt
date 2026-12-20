@@ -15,22 +15,36 @@
   --ruby-wash: #f7e1e9;
   --control-surface: #f0e8ed;
   --ambient: #f1d5df;
-  --dock-glass: rgb(255 250 252 / .88);
+  --dock-glass: rgb(255 250 252 / .76);
+  --tile-fill: linear-gradient(155deg, #fff 0%, #fbf3f6 100%);
+  --tile-shadow: inset 0 1px 0 rgb(255 255 255 / .9), 0 1px 2px rgb(61 22 39 / .1), 0 6px 18px rgb(61 22 39 / .07);
+  --lens-fill: linear-gradient(165deg, #fff, #f1e4eb);
+  --lens-selected: linear-gradient(165deg, #fff1f6, #efd1dc);
+  --specular: inset 0 1px 0 rgb(255 255 255 / .85), inset 0 -1px 0 rgb(94 41 65 / .12), 0 2px 6px rgb(77 39 56 / .12);
+  --action-fill: radial-gradient(ellipse at 24% -95%, #ff8eaa, transparent 78%), linear-gradient(165deg, #bf2850, #8b1536 72%, #70112c);
+  --vignette: linear-gradient(to top, var(--page-bg), rgb(247 243 245 / .85) 32%, transparent);
 }
 
 :root.dark {
   color-scheme: dark;
-  --page-bg: #100e11;
-  --page-ink: #f7eff3;
-  --card-bg: #201b22;
-  --card-muted: #bcabb7;
-  --card-line: #40343e;
-  --card-salary: #ffafbf;
-  --ruby: #ff9aaf;
-  --ruby-wash: #43232e;
-  --control-surface: #302731;
-  --ambient: #481a2a;
-  --dock-glass: rgb(32 27 34 / .9);
+  --page-bg: #080709;
+  --page-ink: #f8f4f6;
+  --card-bg: #1d191d;
+  --card-muted: #c1b6be;
+  --card-line: rgb(242 220 234 / .12);
+  --card-salary: #ffb0bf;
+  --ruby: #ffa3b6;
+  --ruby-wash: #3a202a;
+  --control-surface: #292329;
+  --ambient: #45111e;
+  --dock-glass: rgb(31 28 32 / .61);
+  --tile-fill: radial-gradient(ellipse at 7% 0%, rgb(181 83 105 / .12), transparent 63%), linear-gradient(156deg, rgb(43 37 42 / .9), rgb(25 22 26 / .95) 61%, #141216);
+  --tile-shadow: inset 0 1px 0 rgb(255 233 241 / .14), inset 0 -1px 0 rgb(255 255 255 / .04), 0 8px 24px rgb(0 0 0 / .34);
+  --lens-fill: radial-gradient(ellipse at 26% -35%, rgb(255 231 242 / .24), transparent 74%), linear-gradient(165deg, rgb(255 240 247 / .11), rgb(255 240 247 / .035));
+  --lens-selected: radial-gradient(ellipse at 29% 0%, rgb(255 212 225 / .25), transparent 77%), linear-gradient(165deg, rgb(166 107 124 / .28), rgb(255 255 255 / .06));
+  --specular: inset 0 1px 0 rgb(255 233 241 / .18), inset 0 -1px 0 rgb(255 255 255 / .035), 0 2px 6px rgb(0 0 0 / .26);
+  --action-fill: radial-gradient(ellipse at 21% -44%, rgb(255 176 195 / .55), transparent 68%), linear-gradient(163deg, #ba2248, #941536 61%, #641028);
+  --vignette: linear-gradient(to top, var(--page-bg), rgb(8 7 9 / .91) 26%, rgb(8 7 9 / .54) 54%, transparent);
 }
 
 body {
@@ -943,12 +957,155 @@ body, #app-shell { min-height: 100vh; min-height: 100dvh; }
   }
 }
 
-/* Shared surfaces for the public demo and direct listings. */
-#state-demo #demo-list > article, #state-feed #premium-banner {
-  border-radius: 1.5rem;
+/* Smoked glass: a web approximation, with distinct tile, control and dock layers. */
+:root { --tile-radius: 1.5rem; --dock-radius: 2rem; }
+body {
+  background: radial-gradient(ellipse min(34rem, 110vw) 20rem at 30% 0, var(--ambient), transparent 100%) no-repeat var(--page-bg);
 }
-#state-demo #demo-list > article {
-  border-color: var(--card-line);
-  background: var(--card-bg);
+.app-header {
+  border-bottom: 0;
+  background: linear-gradient(180deg, var(--page-bg) 5%, color-mix(in srgb, var(--page-bg) 84%, transparent) 82%, transparent);
+}
+.dark .app-header {
+  background: radial-gradient(ellipse 75% 110% at 15% -35%, rgb(116 22 46 / .22), transparent 76%), linear-gradient(to bottom, rgb(8 7 9 / .85) 45%, rgb(8 7 9 / .53) 80%, transparent);
+}
+.app-header #refresh { width: 2.75rem; height: 2.75rem; }
+
+:is(.vacancy-card, .direct-card, .feed-skeleton, .surface-tile, #open-analytics, #open-monitor) {
+  border: 0;
+  border-radius: var(--tile-radius);
+  background: var(--tile-fill);
+  box-shadow: var(--tile-shadow);
   color: var(--card-ink);
 }
+:is(#open-analytics, #open-monitor):hover { box-shadow: var(--tile-shadow), 0 0 0 1px var(--card-line); }
+.analytics-mark { background: var(--ruby-wash); color: var(--ruby); }
+.dark .analytics-mark { background: var(--lens-selected); color: var(--ruby); }
+.dark .analytics-caption, .analytics-caption { color: var(--ruby); }
+.dark :is(#open-monitor, #state-monitor) {
+  --monitor-surface: var(--card-bg);
+  --monitor-tint: var(--ruby-wash);
+  --monitor-ink: var(--page-ink);
+  --monitor-muted: var(--card-muted);
+  --monitor-accent: var(--ruby);
+  --monitor-line: var(--card-line);
+  --monitor-on-accent: var(--page-bg);
+}
+
+:is(.chip, .quiet-lens, .app-header #refresh, .skip-vacancy, .applied, .favorite, .theme-option.is-active) {
+  border: 0;
+  background: var(--lens-fill);
+  box-shadow: var(--specular);
+}
+:is(.chip.is-active, .chip-reset, .applied.is-on, .favorite.is-on, .quiet-lens[aria-pressed="true"]) {
+  background: var(--lens-selected);
+  color: var(--ruby);
+}
+.app-mark {
+  background: var(--action-fill);
+  box-shadow: inset 0 1px 0 rgb(255 235 241 / .42), inset 0 -2px 6px rgb(60 0 19 / .35);
+}
+.feed-toolbar { min-height: 2.3rem; }
+.feed-gesture-hint { background: none; padding: .2rem .15rem .45rem; margin-bottom: .35rem; }
+.vacancy-card { --tile-pad: clamp(.85rem, 4vw, 1.2rem); }
+.vacancy-heading { gap: .75rem; padding: var(--tile-pad); padding-bottom: .6rem; }
+.vacancy-link-wrap { padding: 0 var(--tile-pad) var(--tile-pad); }
+.vacancy-actions { border: 0; padding-top: 0; }
+.vacancy-actions [data-favorite] { width: 2.75rem; }
+:root:not(.dark) .vacancy-actions :is(.skip-vacancy, .applied, .favorite):not(.is-on) { color: #594953; }
+.dark .vacancy-summary [data-field="salary"]:not(.is-unknown) { color: var(--page-ink); }
+.vacancy-summary [data-field="remote"] { background: var(--lens-selected); }
+
+.tile-stack { display: grid; gap: .75rem; }
+.tile-meta { color: var(--card-muted); }
+.tile-price, #freelance-edit-cats { color: var(--card-salary); }
+.feature-tile {
+  border-radius: var(--tile-radius);
+  background: radial-gradient(ellipse at 9% -70%, #b8405a, transparent 78%), linear-gradient(155deg, #6a2439, #341320 72%, #271019);
+  color: #fff7fa;
+  box-shadow: var(--tile-shadow);
+}
+.quiet-lens { min-height: 2.75rem; color: var(--page-ink); }
+#toast { background: var(--card-bg); color: var(--card-ink); box-shadow: var(--tile-shadow); }
+:root:has(#demo-dock:not([hidden])) { --tabs-clearance: calc(8rem + var(--bottom-safe)); }
+@media (max-width: 26rem) {
+  #profile-save, #profile-improve { flex-basis: 100%; }
+  #profile-save { order: 1; }
+}
+
+/* The dark toe of the gradient gives each raised button its own bottom vignette. */
+:is(.raised-action, .direct-contact, .letter-action) {
+  min-height: 2.75rem;
+  border-radius: 999px;
+  background: var(--action-fill);
+  color: #fff7fa;
+  box-shadow: inset 0 1px 0 rgb(255 222 232 / .48), inset 0 -2px 6px rgb(58 0 20 / .34), 0 4px 10px rgb(53 1 19 / .31);
+  transition: transform 160ms cubic-bezier(.2,.8,.25,1), opacity 160ms ease;
+}
+.direct-contact { margin: 0 1.1rem 1.1rem; }
+.direct-contact:hover { background: var(--action-fill); }
+:is(.raised-action, .direct-contact, .letter-action):not(:disabled):active { transform: scale(.975); }
+:is(.raised-action, .quiet-lens, .chip, #refresh, .tab, .profile-field):focus-visible {
+  outline: 2px solid var(--ruby);
+  outline-offset: -2px;
+}
+:is(.letter-paper, .profile-field) { background: var(--control-surface); color: var(--page-ink); border-color: var(--card-line); }
+.profile-field::placeholder { color: var(--card-muted); opacity: 1; }
+.dark .letter-paper { background: var(--control-surface); color: var(--page-ink); }
+.letter-paper { border-inline-start: 2px solid var(--ruby); }
+
+/* The dock blurs live content behind it. The separate fade never intercepts touches. */
+body:has(#tabs:not([hidden]), #demo-dock:not([hidden]))::after {
+  content: "";
+  position: fixed;
+  z-index: 19;
+  inset: auto 0 0;
+  height: calc(var(--tabs-clearance) + 2.25rem);
+  background: var(--vignette);
+  pointer-events: none;
+}
+#tabs, #demo-dock {
+  border: 0;
+  border-radius: var(--dock-radius);
+  background: var(--card-bg);
+  box-shadow: var(--specular), 0 9px 28px rgb(0 0 0 / .24);
+}
+#tabs { gap: 0; padding: .3rem; max-width: 34rem; }
+#demo-dock { inset-inline: max(.5rem, env(safe-area-inset-left)); bottom: max(.5rem, var(--bottom-safe)); max-width: 34rem; margin-inline: auto; }
+.tab { border-radius: 999px; gap: .18rem; }
+.tab[aria-current="page"] { background: var(--lens-selected); box-shadow: var(--specular); }
+.tab[aria-current="page"] span { color: var(--card-ink); }
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  #tabs, #demo-dock {
+    background: linear-gradient(158deg, rgb(255 245 250 / .13), transparent 59%), var(--dock-glass);
+    -webkit-backdrop-filter: blur(20px) saturate(135%);
+    backdrop-filter: blur(20px) saturate(135%);
+  }
+  /* Blur the first tile over the ambient light, not every card in the long feed. */
+  .dark :is(.tile-stack, #demo-list) > :first-child,
+  .dark #state-profile .surface-tile,
+  .dark #freelance-welcome.surface-tile {
+    -webkit-backdrop-filter: blur(9px);
+    backdrop-filter: blur(9px);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  #tabs, #demo-dock, .app-header, .dark .app-header, .dark .surface-tile {
+    background: var(--card-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.raised-action, .direct-contact, .letter-action, .quiet-lens) { transition: none; }
+}
+
+/* Keep the intro's own layout and transitions; share the material with the main app. */
+.dark #onboarding { background: var(--page-bg); }
+.dark .onboarding-glow { background: radial-gradient(closest-side, rgb(163 25 61 / .36), transparent); }
+.dark :is(.ob-cta, .ob-dot.is-done) { background: var(--action-fill); }
+.dark .ob-cta { box-shadow: var(--specular); }
+.dark .ob-kicker { color: var(--ruby); }
+.dark .ob-option { background: var(--tile-fill); box-shadow: var(--tile-shadow); }
+.dark .ob-option.is-on { background: var(--lens-selected); box-shadow: var(--specular); }
+.dark .ob-option.is-on .ob-check { background: #a72647; }

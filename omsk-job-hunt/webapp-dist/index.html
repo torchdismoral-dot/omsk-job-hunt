@@ -37,15 +37,15 @@
       </section>
 
       <section id="state-no-bot" hidden class="flex min-h-[70vh] flex-col items-center justify-center text-center">
-        <div class="mb-6 grid h-20 w-20 place-items-center rounded-3xl bg-gradient-to-br from-accent to-accent-soft shadow-xl shadow-accent/30">
+        <div class="mb-6 grid h-20 w-20 place-items-center app-mark">
           <svg class="h-10 w-10 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         </div>
         <h2 class="text-2xl font-bold tracking-tight">Откройте через бота</h2>
         <p class="mt-3 max-w-xs text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Пожалуйста, откройте это приложение через нашего бота <span class="font-semibold">@omwork_bot</span>.</p>
-        <button id="open-bot" type="button" class="mt-8 w-full max-w-xs rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 font-semibold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98]">Перейти в бота</button>
+        <button id="open-bot" type="button" class="mt-8 w-full max-w-xs raised-action py-3.5 font-semibold text-white transition active:scale-[0.98]">Перейти в бота</button>
       </section>
 
-      <section id="state-demo" hidden class="space-y-6 pb-48 pt-2">
+      <section id="state-demo" hidden class="space-y-6 pt-2">
         <div class="rounded-2xl bg-amber-100 px-4 py-3 text-sm leading-relaxed text-amber-900 ring-1 ring-amber-200 dark:bg-amber-400/10 dark:text-amber-200 dark:ring-amber-400/20">
           Сейчас ты в режиме демо. Зайди в бота, чтобы настроить фильтры и использовать ИИ!
         </div>
@@ -54,10 +54,10 @@
           <p class="mt-2 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Примеры вакансий, которые мы находим в Омске и на удалёнке</p>
         </div>
         <div class="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="group" aria-label="Фильтры вакансий">
-          <button type="button" data-demo-prompt="filter" class="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 transition active:scale-95 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-white/10">IT</button>
-          <button type="button" data-demo-prompt="filter" class="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 transition active:scale-95 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-white/10">Удалёнка</button>
-          <button type="button" data-demo-prompt="filter" class="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 transition active:scale-95 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-white/10">ЗП от 50к</button>
-          <button type="button" data-demo-prompt="filter" class="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 transition active:scale-95 dark:bg-zinc-900 dark:text-zinc-200 dark:ring-white/10">Без опыта</button>
+          <button type="button" data-demo-prompt="filter" class="chip">IT</button>
+          <button type="button" data-demo-prompt="filter" class="chip">Удалёнка</button>
+          <button type="button" data-demo-prompt="filter" class="chip">ЗП от 50к</button>
+          <button type="button" data-demo-prompt="filter" class="chip">Без опыта</button>
         </div>
         <div id="demo-list" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"></div>
         <p id="demo-error" hidden role="alert" class="text-center text-sm text-rose-600 dark:text-rose-400">Не получилось загрузить примеры. Попробуй позже.</p>
@@ -66,7 +66,7 @@
       <section id="state-error" hidden class="flex min-h-[70vh] flex-col items-center justify-center text-center">
         <h2 class="text-xl font-bold tracking-tight">Не получилось загрузить</h2>
         <p id="error-text" class="mt-3 max-w-xs text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400"></p>
-        <button id="retry" type="button" class="mt-8 w-full max-w-xs rounded-2xl bg-slate-900 py-3.5 font-semibold text-white transition active:scale-[0.98] dark:bg-white dark:text-ink">Попробовать ещё раз</button>
+        <button id="retry" type="button" class="mt-8 w-full max-w-xs quiet-lens rounded-2xl py-3.5 font-semibold transition active:scale-[0.98]">Попробовать ещё раз</button>
       </section>
 
       <section id="state-feed" hidden>
@@ -78,28 +78,28 @@
         <div id="feed-empty" hidden class="flex flex-col items-center py-16 text-center">
           <h2 id="feed-empty-title" class="text-xl font-bold tracking-tight">Ничего не нашлось</h2>
           <p id="feed-empty-text" class="mt-3 max-w-xs text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Сними часть фильтров или поменяй настройки в боте.</p>
-          <button id="reset-filters" type="button" class="mt-6 rounded-2xl bg-slate-900 px-6 py-3 text-sm font-semibold text-white transition active:scale-[0.98] dark:bg-white dark:text-ink">Сбросить фильтры</button>
+          <button id="reset-filters" type="button" class="mt-6 quiet-lens rounded-2xl px-6 py-3 text-sm font-semibold transition active:scale-[0.98]">Сбросить фильтры</button>
         </div>
-        <div id="premium-banner" hidden class="mb-3 flex items-center gap-3 rounded-3xl bg-gradient-to-r from-accent to-accent-soft p-4 text-white shadow-lg shadow-accent/30">
+        <div id="premium-banner" hidden class="mb-3 flex items-center gap-3 feature-tile p-4">
           <p class="min-w-0 flex-1 text-sm font-semibold leading-snug">Купи Premium, чтобы видеть вакансии первыми.</p>
           <button type="button" data-goto-profile class="shrink-0 rounded-xl bg-white/20 px-3 py-2 text-xs font-bold ring-1 ring-white/30 transition active:scale-95">Открыть</button>
         </div>
-        <div id="feed-list" class="space-y-3 transition-opacity duration-200"></div>
+        <div id="feed-list" class="tile-stack transition-opacity duration-200"></div>
       </section>
 
-      <section id="state-freelance" hidden class="space-y-4 pb-48 pt-2" aria-label="Фриланс">
-        <div id="freelance-welcome" hidden class="rounded-3xl border border-slate-200 bg-white p-5 dark:border-white/5 dark:bg-zinc-900">
+      <section id="state-freelance" hidden class="space-y-4 pt-2" aria-label="Фриланс">
+        <div id="freelance-welcome" hidden class="surface-tile p-5">
           <h2 class="text-lg font-bold tracking-tight">🧰 Фриланс — заказы вместо найма</h2>
           <p class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-zinc-400">Заказы с биржи Kwork и из Telegram-каналов: их берут без собеседований — сделал и сдал. Подходит, чтобы заработать между вакансиями или попробовать себя в деле.</p>
           <p class="mt-3 text-sm font-semibold">Выбери темы, которые интересны:</p>
           <div id="freelance-cats" role="group" aria-label="Категории заказов" class="mt-3 flex flex-wrap gap-2"></div>
-          <button id="freelance-cats-done" type="button" class="mt-4 w-full rounded-2xl bg-slate-900 px-6 py-3 text-sm font-semibold text-white transition active:scale-[0.98] dark:bg-white dark:text-ink">Показать заказы</button>
+          <button id="freelance-cats-done" type="button" class="mt-4 w-full quiet-lens rounded-2xl px-6 py-3 text-sm font-semibold transition active:scale-[0.98]">Показать заказы</button>
         </div>
         <div id="freelance-toolbar" hidden class="flex items-center justify-between gap-3">
           <p id="freelance-count" class="px-1 text-sm text-slate-500 dark:text-zinc-400" aria-live="polite"></p>
           <button id="freelance-edit-cats" type="button" class="shrink-0 font-bold text-orange-500">Категории</button>
         </div>
-        <div id="freelance-list" class="space-y-3"></div>
+        <div id="freelance-list" class="tile-stack"></div>
         <div id="freelance-empty" hidden class="flex flex-col items-center py-16 text-center">
           <h2 class="text-xl font-bold tracking-tight">Пока нет заказов</h2>
           <p class="mt-3 max-w-xs text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Свежие заказы появляются постоянно — загляни позже или добавь категорию «Другое».</p>
@@ -107,12 +107,11 @@
       </section>
 
       <section id="state-profile" hidden class="space-y-4">
-        <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-accent to-accent-soft p-6 text-white shadow-xl shadow-accent/30">
-          <div class="absolute -right-8 -top-8 h-32 w-32 rounded-full bg-white/10 blur-2xl" aria-hidden="true"></div>
+        <div class="feature-tile p-6">
           <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/80">OmWork Premium</p>
           <h2 id="premium-title" class="mt-2 text-2xl font-bold tracking-tight">Premium</h2>
           <p id="premium-text" class="mt-2 text-[15px] leading-relaxed text-white/90">Новые вакансии видишь первым: на 2 часа раньше остальных.</p>
-          <button id="premium-buy" type="button" class="mt-5 w-full rounded-2xl bg-white py-3.5 font-bold text-accent shadow-lg transition active:scale-[0.98]">Купить за 100 ₽</button>
+          <button id="premium-buy" type="button" class="mt-5 w-full raised-action py-3.5 font-bold transition active:scale-[0.98]">Купить за 100 ₽</button>
           <p id="premium-active" hidden class="mt-5 inline-flex items-center gap-2 rounded-full bg-white/20 px-4 py-2 text-sm font-bold ring-1 ring-white/30">Premium активен</p>
         </div>
 
@@ -133,15 +132,15 @@
           <span aria-hidden="true">›</span>
         </button>
 
-        <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900">
+        <div class="surface-tile p-5">
           <h2 class="text-lg font-bold tracking-tight">Пригласить друга</h2>
           <p id="referral-text" class="mt-1 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">За каждого друга, который пройдёт настройку, — +7 дней Premium.</p>
-          <button id="referral-share" type="button" hidden class="mt-4 w-full rounded-2xl bg-slate-900 py-3.5 font-bold text-white transition active:scale-[0.98] dark:bg-white dark:text-ink">🎁 Пригласить друга</button>
+          <button id="referral-share" type="button" hidden class="mt-4 w-full quiet-lens rounded-2xl py-3.5 font-bold transition active:scale-[0.98]">🎁 Пригласить друга</button>
           <p id="referral-stats" hidden class="mt-4 text-sm font-semibold text-slate-700 dark:text-zinc-300"></p>
           <p id="referral-error" hidden class="mt-4 text-sm text-rose-600 dark:text-rose-400"></p>
         </div>
 
-        <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900">
+        <div class="surface-tile p-5">
           <h2 id="theme-label" class="text-lg font-bold tracking-tight">Тема</h2>
           <div id="theme-switch" role="radiogroup" aria-labelledby="theme-label" class="mt-3 grid grid-cols-3 gap-1 rounded-2xl bg-slate-200/70 p-1 dark:bg-white/5">
             <button type="button" role="radio" data-theme="light" aria-checked="false" class="theme-option rounded-xl py-2.5 text-sm font-semibold transition active:scale-[0.98]">Светлая</button>
@@ -150,7 +149,7 @@
           </div>
         </div>
 
-        <form id="profile-form" class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900" novalidate>
+        <form id="profile-form" class="surface-tile p-5" novalidate>
           <h2 class="text-lg font-bold tracking-tight">Мой профиль кандидата</h2>
           <p class="mt-1 text-[13px] leading-relaxed text-slate-600 dark:text-zinc-400">По нему ИИ напишет письмо на основе твоего опыта.</p>
           <label for="profile-skills" class="mt-4 block text-sm font-semibold">Ключевые навыки</label>
@@ -160,9 +159,9 @@
           <label for="profile-education" class="mt-4 block text-sm font-semibold">Образование</label>
           <textarea id="profile-education" name="education" rows="2" maxlength="500" placeholder="Например: колледж, бухгалтер" class="profile-field mt-1.5 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-[15px] dark:border-white/10 dark:bg-white/5"></textarea>
           <p id="profile-error" hidden role="alert" class="mt-3 text-sm text-rose-600 dark:text-rose-400"></p>
-          <div class="mt-4 flex gap-2">
-            <button id="profile-save" type="submit" class="flex-1 rounded-2xl bg-slate-900 py-3.5 font-bold text-white transition active:scale-[0.98] disabled:opacity-60 dark:bg-white dark:text-ink">Сохранить профиль</button>
-            <button id="profile-improve" type="button" class="flex-1 rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 font-bold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98] disabled:opacity-60">✨ Улучшить с ИИ</button>
+          <div class="mt-4 flex flex-wrap gap-2">
+            <button id="profile-save" type="submit" class="flex-1 quiet-lens rounded-2xl py-3.5 font-bold transition active:scale-[0.98] disabled:opacity-60">Сохранить профиль</button>
+            <button id="profile-improve" type="button" class="flex-1 raised-action py-3.5 font-bold text-white transition active:scale-[0.98] disabled:opacity-60">✨ Улучшить с ИИ</button>
           </div>
           <div id="profile-improve-review" hidden class="mt-4 rounded-2xl bg-sky-50 p-4 text-sm leading-relaxed text-sky-950 dark:bg-sky-950 dark:text-sky-100">
             <p>Текст обновлён. Проверьте и нажмите «Сохранить профиль», или отмените изменения.</p>
@@ -170,18 +169,18 @@
           </div>
         </form>
 
-        <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900">
+        <div class="surface-tile p-5">
           <h2 class="text-lg font-bold tracking-tight">Мои настройки</h2>
           <p id="settings-summary" class="mt-1 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400"></p>
-          <button id="edit-settings" type="button" class="mt-4 w-full rounded-2xl bg-slate-900 py-3.5 font-bold text-white transition active:scale-[0.98] dark:bg-white dark:text-ink">⚙️ Изменить настройки</button>
+          <button id="edit-settings" type="button" class="mt-4 w-full quiet-lens rounded-2xl py-3.5 font-bold transition active:scale-[0.98]">⚙️ Изменить настройки</button>
         </div>
 
-        <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900">
+        <div class="surface-tile p-5">
           <h2 class="text-lg font-bold tracking-tight">📌 Мои подборки</h2>
           <p id="saved-empty" class="mt-1 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Подборок пока нет. Настрой фильтры в ленте и сохрани их.</p>
           <ul id="saved-list" class="mt-3 space-y-2" hidden></ul>
           <p id="saved-error" hidden role="alert" class="mt-3 text-sm text-rose-600 dark:text-rose-400"></p>
-          <button id="saved-save" type="button" class="mt-4 w-full rounded-2xl bg-slate-900 py-3.5 font-bold text-white transition active:scale-[0.98] dark:bg-white dark:text-ink">Сохранить текущие настройки как подборку</button>
+          <button id="saved-save" type="button" class="mt-4 w-full quiet-lens rounded-2xl py-3.5 font-bold transition active:scale-[0.98]">Сохранить текущие настройки как подборку</button>
         </div>
       </section>
 
@@ -190,7 +189,7 @@
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
           <span>В профиль</span>
         </button>
-        <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900">
+        <div class="surface-tile p-5">
           <h2 class="text-2xl font-bold leading-tight tracking-tight">Средние зарплаты в Омске (без опыта)</h2>
           <p class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-zinc-300">Мы проанализировали нашу базу и посчитали, сколько в среднем платят в разных сферах.</p>
           <form id="analytics-search-form" role="search" class="mt-4" onsubmit="return false">
@@ -400,42 +399,42 @@
   </template>
 
   <div id="premium-modal" hidden class="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <div class="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl dark:bg-zinc-900">
-      <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-accent-soft text-white shadow-lg shadow-accent/30">
+    <div class="surface-tile w-full max-w-sm p-6 text-center">
+      <div class="mx-auto mb-4 grid h-14 w-14 place-items-center app-mark text-white">
         <svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
       </div>
       <h2 id="modal-title" class="text-xl font-bold tracking-tight">Эта функция доступна только в Premium.</h2>
       <p class="mt-3 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Premium на 30 дней за 100 ₽ — скидка, полная цена 199 ₽. Письма с ИИ и аналитика зарплат.</p>
-      <button id="modal-pay" type="button" class="mt-6 w-full rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 font-bold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98]">Оплатить 100 ₽</button>
+      <button id="modal-pay" type="button" class="mt-6 w-full raised-action py-3.5 font-bold text-white transition active:scale-[0.98]">Оплатить 100 ₽</button>
       <button id="modal-close" type="button" class="mt-2 w-full rounded-2xl py-3 text-sm font-semibold text-slate-500 transition active:scale-[0.98] dark:text-zinc-400">Не сейчас</button>
     </div>
   </div>
 
   <div id="demo-modal" hidden class="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-labelledby="demo-modal-title">
-    <div class="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl dark:bg-zinc-900">
-      <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-accent-soft text-white shadow-lg shadow-accent/30">
+    <div class="surface-tile w-full max-w-sm p-6 text-center">
+      <div class="mx-auto mb-4 grid h-14 w-14 place-items-center app-mark text-white">
         <svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
       </div>
       <h2 id="demo-modal-title" class="text-xl font-bold tracking-tight">Чтобы фильтровать вакансии, перейди в бота 👇</h2>
       <p id="demo-modal-text" class="mt-3 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Там открываются описания, отклики и поиск под твой опыт.</p>
-      <a href="https://t.me/omwork_bot" target="_blank" rel="noopener" class="mt-6 block w-full rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 text-center font-bold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98]">Открыть бота 🚀</a>
+      <a href="https://t.me/omwork_bot" target="_blank" rel="noopener" class="mt-6 block w-full raised-action py-3.5 text-center font-bold text-white transition active:scale-[0.98]">Открыть бота 🚀</a>
       <button id="demo-modal-close" type="button" class="mt-2 w-full rounded-2xl py-3 text-sm font-semibold text-slate-500 transition active:scale-[0.98] dark:text-zinc-400">Посмотрю здесь</button>
     </div>
   </div>
 
   <div id="profile-modal" hidden class="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
-    <div class="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl dark:bg-zinc-900">
-      <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-accent-soft text-white shadow-lg shadow-accent/30">
+    <div class="surface-tile w-full max-w-sm p-6 text-center">
+      <div class="mx-auto mb-4 grid h-14 w-14 place-items-center app-mark text-white">
         <svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></svg>
       </div>
       <h2 id="profile-modal-title" class="text-xl font-bold tracking-tight">Заполни профиль</h2>
       <p class="mt-3 text-[15px] leading-relaxed text-slate-600 dark:text-zinc-400">Заполни профиль, и ИИ напишет письмо на основе твоего опыта.</p>
-      <button id="profile-modal-go" type="button" class="mt-6 w-full rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 font-bold text-white shadow-lg shadow-accent/30 transition active:scale-[0.98]">Перейти в профиль</button>
+      <button id="profile-modal-go" type="button" class="mt-6 w-full raised-action py-3.5 font-bold text-white transition active:scale-[0.98]">Перейти в профиль</button>
       <button id="profile-modal-close" type="button" class="mt-2 w-full rounded-2xl py-3 text-sm font-semibold text-slate-500 transition active:scale-[0.98] dark:text-zinc-400">Не сейчас</button>
     </div>
   </div>
 
-  <div id="toast" hidden role="status" aria-live="polite" class="pointer-events-none fixed inset-x-4 z-[60] mx-auto max-w-sm rounded-2xl bg-slate-900 px-4 py-3 text-center text-sm font-semibold text-white shadow-xl dark:bg-white dark:text-ink"></div>
+  <div id="toast" hidden role="status" aria-live="polite" class="pointer-events-none fixed inset-x-4 z-[60] mx-auto max-w-sm rounded-2xl px-4 py-3 text-center text-sm font-semibold"></div>
 
   <template id="direct-card-template">
     <article class="direct-card">
@@ -478,7 +477,7 @@
         </div>
       </div>
       <div class="vacancy-link-wrap">
-        <a data-field="link-top" hidden target="_blank" rel="noopener noreferrer" class="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 text-[15px] font-bold text-white shadow-lg shadow-accent/30 ring-1 ring-white/20 transition active:scale-[0.98]">
+        <a data-field="link-top" hidden target="_blank" rel="noopener noreferrer" class="flex items-center justify-center gap-2 raised-action py-3.5 text-[15px] font-bold text-white transition active:scale-[0.98]">
           <span>Открыть вакансию</span>
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
         </a>
@@ -493,7 +492,7 @@
               <div class="rounded-2xl bg-slate-50 p-3 dark:bg-white/5"><p class="text-xs text-slate-500 dark:text-zinc-400">Опубликована</p><p data-detail="date" class="mt-1 font-semibold"></p></div>
             </div>
             <p data-field="description" class="whitespace-pre-line text-sm leading-relaxed text-slate-600 dark:text-zinc-300"></p>
-            <a data-field="link" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 text-[15px] font-bold text-white shadow-lg shadow-accent/30 ring-1 ring-white/20 transition active:scale-[0.98]">
+            <a data-field="link" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center gap-2 raised-action py-3.5 text-[15px] font-bold text-white transition active:scale-[0.98]">
               <span>Открыть вакансию</span>
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
             </a>
@@ -525,9 +524,9 @@
     </article>
   </template>
 
-  <div id="demo-dock" hidden class="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/90 px-4 pt-3 backdrop-blur-xl dark:border-white/10 dark:bg-ink/90" style="padding-bottom: calc(0.75rem + env(safe-area-inset-bottom))">
+  <div id="demo-dock" hidden class="fixed z-40 px-3 py-2">
     <div class="mx-auto flex w-full max-w-5xl flex-col gap-3">
-      <a id="demo-cta" href="https://t.me/omwork_bot" target="_blank" rel="noopener" class="block w-full rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 text-center text-lg font-bold text-white shadow-xl shadow-accent/30 transition active:scale-[0.98]">Открыть все вакансии в боте 🚀</a>
+      <a id="demo-cta" href="https://t.me/omwork_bot" target="_blank" rel="noopener" class="block w-full raised-action py-3.5 text-center text-lg font-bold text-white transition active:scale-[0.98]">Открыть все вакансии в боте 🚀</a>
       <nav class="grid grid-cols-4 gap-1" aria-label="Разделы">
         <button type="button" data-demo-prompt="nav" class="flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-accent">
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12 12 3l9 9"/><path d="M5 10v10h14V10"/></svg>

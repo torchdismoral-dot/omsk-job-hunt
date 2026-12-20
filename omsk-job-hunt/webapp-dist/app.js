@@ -552,7 +552,7 @@ const APPLICATION_ERROR = 'Не удалось сохранить. Попроб�
 function buildApplicationCard(item) {
   const vacancy = item.vacancy || {};
   const card = document.createElement('article');
-  card.className = 'overflow-hidden rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900';
+  card.className = 'surface-tile overflow-hidden p-5';
 
   const company = document.createElement('p');
   company.className = 'truncate text-sm font-medium text-slate-500 dark:text-zinc-400';
@@ -827,10 +827,10 @@ function renderFreelance(data) {
 
 function buildFreelanceCard(item) {
   const card = document.createElement('article');
-  card.className = 'overflow-hidden rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-white/5 dark:bg-zinc-900';
+  card.className = 'surface-tile overflow-hidden p-5';
 
   const tag = document.createElement('p');
-  tag.className = 'text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-zinc-500';
+  tag.className = 'tile-meta text-xs font-semibold';
   tag.textContent = FREELANCE_CATEGORY_LABELS[item.freelance_category] || 'Заказ';
 
   const title = document.createElement('h3');
@@ -838,7 +838,7 @@ function buildFreelanceCard(item) {
   title.textContent = item.title || 'Заказ';
 
   const meta = document.createElement('p');
-  meta.className = 'mt-1.5 text-sm font-bold text-emerald-600 dark:text-emerald-400';
+  meta.className = 'mt-1.5 tile-price text-sm font-bold';
   const salaryText = formatSalary(item.salary || {});
   meta.textContent = salaryText || 'Бюджет не указан';
 
@@ -855,7 +855,7 @@ function buildFreelanceCard(item) {
   }
 
   const open = document.createElement('a');
-  open.className = 'mt-4 flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-accent to-accent-soft py-3.5 text-[15px] font-bold text-white shadow-lg shadow-accent/30 ring-1 ring-white/20 transition active:scale-[0.98]';
+  open.className = 'mt-4 flex items-center justify-center gap-2 raised-action py-3.5 text-[15px] font-bold';
   open.href = isHttps(item.url) ? item.url : '#';
   if (!isHttps(item.url)) { open.removeAttribute('href'); open.setAttribute('aria-disabled', 'true'); }
   open.innerHTML = '<span>Открыть заказ</span>';
@@ -2264,7 +2264,7 @@ function closeDemoModal() {
 function demoCard(item) {
   const card = document.createElement('button');
   card.type = 'button';
-  card.className = 'group flex w-full flex-col rounded-3xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.99] dark:border-white/5 dark:bg-zinc-900';
+  card.className = 'group flex w-full flex-col surface-tile p-5 text-left transition active:scale-[0.99]';
   card.addEventListener('click', () => openDemoModal('card'));
   const top = document.createElement('div');
   top.className = 'flex items-start justify-between gap-3';
