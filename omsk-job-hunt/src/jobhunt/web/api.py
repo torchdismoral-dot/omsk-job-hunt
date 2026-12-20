@@ -72,6 +72,8 @@ AUTH_HEADER_PREFIX = "tma "
 # initData старше суток не принимаем: подпись вечная, а сессия шторки — нет.
 MAX_AUTH_AGE_SECONDS = 24 * 60 * 60
 VACANCIES_LIMIT = 50
+SOURCE_PREVIEW_SIZE = 10
+SOURCE_FRESH_DAYS = 7
 ANALYTICS_KEYWORD_LIMIT = 60
 ANALYTICS_MIN_SAMPLE = 3
 DEMO_VACANCIES_PATH = f"{API_PREFIX}/demo_vacancies"
@@ -331,12 +333,33 @@ def select_vacancies(
     filters: FeedFilters | None = None,
     user_id: int = 0,
     hidden_keys: frozenset[str] | set[str] = frozenset(),
+    *,
+    limit: int | None = VACANCIES_LIMIT,
 ) -> list:
     pool = [vacancy for vacancy in vacancies if not vacancy.red_flags and vacancy.key not in hidden_keys]
     effective = apply_filters(prefs, user_id, filters) if filters else prefs
     if effective is not None:
         pool = [vacancy for vacancy in pool if matches_user(vacancy, effective)]
-    return rank(pool, "date", home)[:VACANCIES_LIMIT]
+    return rank(pool, "date", home)[:limit]
+
+
+def mix_feed(items: list[dict]) -> list[dict]:
+    """Одна свежая карточка каждой доступной площадки в начале общей ленты."""
+    cutoff = (datetime.now(timezone.utc).date() - timedelta(days=SOURCE_FRESH_DAYS)).isoformat()
+    preview = []
+    seen_sources = set()
+    selected_keys = set()
+    for item in items:
+        source = item["source"]
+        if source in seen_sources or (item["published_at"] or "")[:10] < cutoff:
+            continue
+        preview.append(item)
+        seen_sources.add(source)
+        selected_keys.add(item["key"])
+        if len(preview) == SOURCE_PREVIEW_SIZE:
+            break
+    preview.extend(item for item in items if item["key"] not in selected_keys)
+    return preview[:VACANCIES_LIMIT]
 
 
 async def auth(request: web.Request) -> web.Response:
@@ -431,18 +454,23 @@ async def vacancies(request: web.Request) -> web.Response:
             hidden = frozenset() if premium else frozenset(
                 db.recent_keys(early_cutoff(datetime.now(timezone.utc)))
             )
-            chosen = select_vacancies(db.all(), prefs, settings.home, filters, user_id, hidden)
+            chosen = select_vacancies(
+                db.all(), prefs, settings.home, filters, user_id, hidden, limit=None,
+            )
+            items.extend({"key": v.key, "source": v.source, "published_at": v.published_at} for v in chosen)
+        items.sort(key=lambda item: item["published_at"] or "", reverse=True)
+        items = mix_feed(items) if source != "direct" else items[:VACANCIES_LIMIT]
+        if source != "direct":
+            selected = {v.key: v for v in chosen}
             saved = db.favorite_keys(user_id)
             applied = db.application_statuses(user_id)
-            for vacancy in chosen:
-                item = vacancy_json(vacancy, vacancy.key in saved)
-                item["application"] = applied.get(vacancy.key)
-                items.append(item)
+            for index, item in enumerate(items):
+                key = item["key"]
+                if key in selected:
+                    items[index] = vacancy_json(selected[key], key in saved)
+                    items[index]["application"] = applied.get(key)
     finally:
         db.close()
-    if source is None:
-        items.sort(key=lambda item: (item["published_at"] or "", item["published_at"] is not None), reverse=True)
-        items = items[:VACANCIES_LIMIT]
     return _json(
         {
             "user_id": user_id,

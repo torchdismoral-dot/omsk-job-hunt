@@ -534,6 +534,36 @@ def test_merged_feed_applies_one_limit_after_ordering(tmp_path):
     assert [item["key"] for item in body["items"]] == ["hh:3", *reversed(keys[2:])]
 
 
+@pytest.mark.parametrize("query", ["", "?source=parsed"])
+def test_feed_keeps_fresh_secondary_sources_without_bypassing_filters(tmp_path, query):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    today = now.isoformat()
+    yesterday = (now - timedelta(days=1)).date().isoformat()
+    rows = [V(i, source="hh", key=f"hh:{i}", published_at=today)
+            for i in range(1, VACANCIES_LIMIT + 2)]
+    rows.extend([
+        V(1, title="Оператор склада", published_at=yesterday),
+        V(2, title="Младший оператор", published_at=today, salary_from=10000),
+        V(3, title="Спам", published_at=today, red_flags=["спам"]),
+        V(1, title="Механик", source="trudvsem", key="trudvsem:1", published_at=yesterday),
+        V(2, title="Кладовщик", source="trudvsem", key="trudvsem:2", published_at=today),
+        V(1, title="Архив", source="telegram_web", key="telegram_web:1", published_at="2000-01-01"),
+    ])
+    db_path = make_db(tmp_path, rows, prefs=UserSettings(user_id=USER_ID, city="Омск", min_salary=40000))
+    db = DB(db_path)
+    try:
+        with db.conn:
+            db.conn.execute("UPDATE vacancies SET first_seen_at = ? WHERE key = 'trudvsem:2'", (today,))
+    finally:
+        db.close()
+    status, body = fetch(db_path, query)
+    assert status == 200 and body["count"] == VACANCIES_LIMIT
+    assert [item["source"] for item in body["items"][:4]] == ["hh", "superjob", "trudvsem", "hh"]
+    keys = [item["key"] for item in body["items"]]
+    assert len(set(keys)) == len(keys)
+    assert not {"superjob:2", "superjob:3", "trudvsem:2", "telegram_web:1"}.intersection(keys)
+
+
 def test_vacancies_rejects_bad_source_after_auth(tmp_path):
     db_path = make_db(tmp_path)
 
