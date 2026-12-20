@@ -10,7 +10,7 @@ const PREMIUM_PRICE = 'Купить за 100 ₽';
 const PAYMENT_ERROR = 'Не удалось открыть оплату. Попробуй ещё раз.';
 const TOAST_MS = 2200;
 const salaryLabel = (value) => `от ${value / 1000} тыс`;
-const EMPTY_DESCRIPTION = 'Описание скрыто работодателем. Нажмите, чтобы открыть на hh.ru';
+const EMPTY_DESCRIPTION = 'Описание не указано. Подробности могут быть в оригинале вакансии.';
 const FAVORITE_ERROR = 'Не удалось сохранить. Попробуй ещё раз.';
 const NETWORK_ERROR = 'Ошибка соединения с сервером. Попробуйте позже.';
 const SERVER_ERROR = 'Сервер ответил с ошибкой. Попробуйте позже.';
@@ -26,7 +26,9 @@ let requestSeq = 0;
 let tab = 'feed';
 const skippedVacancies = new Set();
 let lastSkippedVacancy = null;
-let lastSwipeAnnounce = 0;
+let currentFeedItems = [];
+const pendingFavorites = new Set();
+const SWIPE_EXIT_MS = 200;
 let premium = false;
 let toastTimer = 0;
 let profile = null;
@@ -258,8 +260,9 @@ async function toggleApplied(item, card, button) {
   }
 }
 
-async function toggleFavorite(item, card, button) {
-  if (button.disabled) return false;
+async function toggleFavorite(item, card, button, { swipe = false } = {}) {
+  if (button.disabled || pendingFavorites.has(item.key)) return false;
+  pendingFavorites.add(item.key);
   const next = !item.is_favorite;
   const seq = requestSeq;
   const isCurrent = () => seq === requestSeq && card.isConnected;
@@ -269,7 +272,7 @@ async function toggleFavorite(item, card, button) {
   const path = '/api/favorites/' + encodeURIComponent(item.key);
   try {
     await call(path, null, next ? 'POST' : 'DELETE');
-    if (!isCurrent()) return false;
+    if (!isCurrent()) return true;
     haptic();
     if (!next && tab === 'favorites') {
       card.remove();
@@ -279,14 +282,15 @@ async function toggleFavorite(item, card, button) {
   } catch (error) {
     item.is_favorite = !next;
     setFavoriteUi(button, !next);
-    if (isCurrent()) $('count').textContent = FAVORITE_ERROR;
+    if (isCurrent() && !swipe) showToast(FAVORITE_ERROR);
     return false;
   } finally {
+    pendingFavorites.delete(item.key);
     button.disabled = false;
   }
 }
 
-function buildCard(template, item) {
+function buildCard(template, item, swipable = false) {
   const card = template.content.firstElementChild.cloneNode(true);
   const field = (name) => card.querySelector(`[data-field="${name}"]`);
 
@@ -297,10 +301,7 @@ function buildCard(template, item) {
   const salary = field('salary');
   const salaryText = formatSalary(item.salary || {});
   salary.textContent = salaryText || 'Зарплата не указана';
-  if (!salaryText) {
-    salary.classList.remove('text-emerald-600', 'dark:text-emerald-400');
-    salary.classList.add('text-slate-400', 'dark:text-zinc-500');
-  }
+  salary.classList.toggle('is-unknown', !salaryText);
 
   field('meta').textContent = [item.city, formatDate(item.published_at)].filter(Boolean).join(' · ');
   card.querySelector('[data-detail="salary"]').textContent = salaryText || 'Не указана';
@@ -342,7 +343,8 @@ function buildCard(template, item) {
   });
 
   const skip = card.querySelector('[data-skip]');
-  if (skip) skip.addEventListener('click', () => skipVacancy(item, card));
+  skip.hidden = !swipable;
+  if (swipable) skip.addEventListener('click', () => skipVacancy(item, card));
 
   const applied = card.querySelector('[data-applied]');
   setAppliedUi(applied, Boolean(item.application));
@@ -355,7 +357,7 @@ function buildCard(template, item) {
   card.querySelectorAll('[data-lock]').forEach((icon) => {
     icon.hidden = premium;
   });
-  if (item.source !== 'direct') {
+  if (swipable) {
     card.dataset.swipeCard = item.key;
     bindSwipe(card, item);
   }
@@ -368,7 +370,7 @@ function buildCard(template, item) {
 }
 
 function syncListState() {
-  const count = $('feed-list').children.length;
+  const count = [...$('feed-list').children].filter((card) => !card.classList.contains('swipe-exiting')).length;
   $('feed-empty').hidden = count > 0;
   $('count').textContent = count
     ? `${count} ${plural(count, 'вакансия', 'вакансии', 'вакансий')}`
@@ -377,133 +379,157 @@ function syncListState() {
 
 function buildFeedItems(items, listTab) {
   const template = $('card-template');
-  const visibleItems = items.filter((item) => listTab !== 'feed' || item.source === 'direct' || !skippedVacancies.has(item.key));
-  return visibleItems.map((item) => item.source === 'direct'
-    ? buildDirectCard(item)
-    : buildCard(template, item));
+  const visibleItems = items.filter((item) => listTab !== 'feed' || !skippedVacancies.has(item.key));
+  return visibleItems.map((item) => {
+    const card = item.source === 'direct' ? buildDirectCard(item) : buildCard(template, item, listTab === 'feed');
+    card.dataset.feedKey = item.key;
+    return card;
+  });
 }
 
-function swipeFeedback(text) {
-  const now = Date.now();
-  if (now - lastSwipeAnnounce < TOAST_MS) return;
-  lastSwipeAnnounce = now;
-  $('count').textContent = text;
+function syncUndo() {
+  $('undo-skip-wrap').hidden = tab !== 'feed' || !lastSkippedVacancy ||
+    !currentFeedItems.some((item) => item.key === lastSkippedVacancy.key);
+}
+
+function announceSwipe(text) {
+  showToast(text);
+}
+
+function activeFeedCard(card) {
+  return tab === 'feed' && card.parentElement === $('feed-list') &&
+    !$('feed-list').hasAttribute('aria-busy') && !$('state-feed').hidden;
+}
+
+function leaveFeedCard(card, direction) {
+  card.classList.add('swipe-exiting', `swipe-out-${direction}`);
+  card.inert = true;
+  syncListState();
+  const remove = () => {
+    if (card.classList.contains('swipe-exiting')) card.remove();
+  };
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) remove();
+  else card.swipeExitTimer = window.setTimeout(remove, SWIPE_EXIT_MS);
 }
 
 function skipVacancy(item, card) {
-  if (card.dataset.swipePending) return;
+  if (!activeFeedCard(card) || card.dataset.swipePending) return;
   card.dataset.swipePending = 'true';
   skippedVacancies.add(item.key);
-  lastSkippedVacancy = item;
-  card.classList.add('swipe-out-left');
-  window.setTimeout(() => {
-    const wasInFeed = card.parentElement === $('feed-list');
-    if (card.isConnected) card.remove();
-    if (tab === 'feed' && wasInFeed) syncListState();
-    if (tab === 'feed' && card.dataset.swipePending && lastSkippedVacancy === item) {
-      $('count').textContent = 'Вакансия пропущена. Можно вернуть.';
-    }
-  }, 180);
-  $('undo-skip-wrap').hidden = false;
+  lastSkippedVacancy = { key: item.key, card };
+  const restoreFocus = card.contains(document.activeElement);
+  leaveFeedCard(card, 'left');
+  syncUndo();
+  if (restoreFocus) $('undo-skip').focus({ preventScroll: true });
   haptic();
+  announceSwipe('Вакансия пропущена');
 }
 
 async function keepVacancy(item, card) {
-  if (card.dataset.swipePending) return;
+  if (!activeFeedCard(card) || card.dataset.swipePending || pendingFavorites.has(item.key)) return;
   const favorite = card.querySelector('[data-favorite]');
-  if (!favorite || favorite.disabled || favorite.getAttribute('aria-pressed') === 'true') return;
+  if (!favorite || favorite.disabled) return;
+  const seq = requestSeq;
   card.dataset.swipePending = 'true';
-  const saved = await toggleFavorite(item, card, favorite);
+  const alreadySaved = Boolean(item.is_favorite);
+  const saved = alreadySaved || await toggleFavorite(item, card, favorite, { swipe: true });
+  delete card.dataset.swipePending;
+  if (seq !== requestSeq || !activeFeedCard(card)) return;
   if (!saved) {
-    delete card.dataset.swipePending;
+    announceSwipe(FAVORITE_ERROR);
     return;
   }
-  card.classList.add('swipe-out-right');
-  window.setTimeout(() => {
-    const wasInFeed = card.parentElement === $('feed-list');
-    if (card.isConnected) card.remove();
-    if (tab === 'feed' && wasInFeed) syncListState();
-  }, 180);
-  haptic();
-  swipeFeedback('Добавлено в избранное');
+  leaveFeedCard(card, 'right');
+  if (alreadySaved) haptic();
+  announceSwipe(alreadySaved ? 'Уже в избранном' : 'Добавлено в избранное');
 }
 
 function bindSwipe(card, item) {
-  let startX = 0;
-  let startY = 0;
-  let active = false;
-  let pointerId = null;
-  card.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'mouse' || event.target.closest('button, a, input, textarea, select')) return;
-    startX = event.clientX;
-    startY = event.clientY;
-    active = true;
-    pointerId = event.pointerId;
-    card.setPointerCapture(pointerId);
+  const surface = card.querySelector('.vacancy-summary');
+  let gesture = null;
+  surface.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary || event.pointerType === 'mouse' || gesture ||
+        !activeFeedCard(card) || card.dataset.swipePending ||
+        card.querySelector('[data-toggle]').getAttribute('aria-expanded') === 'true') return;
+    gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, locked: false, width: card.offsetWidth };
+    surface.setPointerCapture(event.pointerId);
   });
-  card.addEventListener('pointermove', (event) => {
-    if (!active || event.pointerId !== pointerId) return;
-    const dx = event.clientX - startX;
-    const dy = event.clientY - startY;
-    if (Math.abs(dy) > Math.abs(dx)) {
-      active = false;
-      card.classList.remove('is-dragging');
-      card.style.transform = '';
-      if (card.hasPointerCapture(pointerId)) card.releasePointerCapture(pointerId);
-      pointerId = null;
-      return;
-    }
-    if (Math.abs(dx) < 8) return;
-    card.classList.add('is-dragging');
-    card.style.transform = `translateX(${dx}px) rotate(${dx / 24}deg)`;
-  });
-  const finish = (event) => {
-    if (!active || event.pointerId !== pointerId) return;
-    active = false;
-    if (card.hasPointerCapture(pointerId)) card.releasePointerCapture(pointerId);
-    pointerId = null;
-    const dx = event.clientX - startX;
-    const dy = event.clientY - startY;
+
+  const threshold = () => Math.min(115, Math.max(64, gesture.width * .25));
+  const reset = () => {
+    const id = gesture.id;
+    gesture = null;
     card.classList.remove('is-dragging');
     card.style.transform = '';
-    if (Math.abs(dx) < 100 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
-    if (dx < 0) skipVacancy(item, card);
-    else keepVacancy(item, card);
+    card.style.removeProperty('--swipe-progress');
+    delete card.dataset.swipeDirection;
+    if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
   };
-  card.addEventListener('pointerup', finish);
-  card.addEventListener('pointercancel', (event) => {
-    if (!active || event.pointerId !== pointerId) return;
-    active = false;
-    card.classList.remove('is-dragging');
-    card.style.transform = '';
-    if (card.hasPointerCapture(pointerId)) card.releasePointerCapture(pointerId);
-    pointerId = null;
+  surface.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== gesture?.id) return;
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    if (!gesture.locked) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 9) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.3) { reset(); return; }
+      gesture.locked = true;
+      card.classList.add('is-dragging');
+    }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const offset = Math.max(-gesture.width, Math.min(gesture.width, dx));
+    if (!reduced) card.style.transform = `translateX(${offset}px) rotate(${Math.max(-8, Math.min(8, offset / 18))}deg)`;
+    card.dataset.swipeDirection = dx < 0 ? 'left' : 'right';
+    card.style.setProperty('--swipe-progress', Math.min(1, Math.abs(dx) / threshold()));
   });
+  surface.addEventListener('pointerup', (event) => {
+    if (event.pointerId !== gesture?.id) return;
+    const dx = event.clientX - gesture.x;
+    const commit = gesture.locked && Math.abs(dx) >= threshold();
+    reset();
+    if (commit && dx < 0) skipVacancy(item, card);
+    if (commit && dx > 0) keepVacancy(item, card);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    surface.addEventListener(type, (event) => {
+      if (event.pointerId === gesture?.id) reset();
+    });
+  }
 }
 
 function undoSkip() {
-  if (!lastSkippedVacancy || tab !== 'feed') return;
-  const restored = lastSkippedVacancy;
-  skippedVacancies.delete(restored.key);
+  const list = $('feed-list');
+  if (!lastSkippedVacancy || tab !== 'feed' || list.hasAttribute('aria-busy')) return;
+  const { key, card } = lastSkippedVacancy;
+  const index = currentFeedItems.findIndex((item) => item.key === key);
+  if (index < 0) return;
+  const restoreFocus = document.activeElement === $('undo-skip');
+  skippedVacancies.delete(key);
   lastSkippedVacancy = null;
-  $('undo-skip-wrap').hidden = true;
-  const isCurrentResult = [...$('feed-list').querySelectorAll('[data-swipe-card]')]
-    .some((card) => card.dataset.swipeCard === restored.key);
-  if (isCurrentResult) {
-    syncListState();
-    return;
+  syncUndo();
+  let restored = card;
+  if (card.parentElement === list) {
+    window.clearTimeout(card.swipeExitTimer);
+    card.classList.remove('swipe-exiting', 'swipe-out-left');
+    delete card.dataset.swipePending;
+    card.inert = false;
+  } else {
+    restored = buildCard($('card-template'), currentFeedItems[index], true);
+    const later = new Set(currentFeedItems.slice(index + 1).map((item) => item.key));
+    const next = [...list.children].find((child) => later.has(child.dataset.feedKey));
+    restored.dataset.feedKey = key;
+    list.insertBefore(restored, next || null);
   }
-  const card = buildCard($('card-template'), restored);
-  const first = $('feed-list').firstElementChild;
-  if (first) $('feed-list').insertBefore(card, first);
-  else $('feed-list').append(card);
   syncListState();
+  if (restoreFocus) restored.querySelector('[data-skip]').focus({ preventScroll: true });
+  announceSwipe('Вакансия возвращена');
 }
 
 function renderList(items, listTab) {
-  $('feed-list').replaceChildren(...buildFeedItems(items, listTab));
-  $('feed-gesture-hint').hidden = listTab !== 'feed' || !items.length;
-  if (listTab === 'feed') $('undo-skip-wrap').hidden = !lastSkippedVacancy;
+  currentFeedItems = listTab === 'feed' ? items : [];
+  const cards = buildFeedItems(items, listTab);
+  $('feed-list').replaceChildren(...cards);
+  $('feed-gesture-hint').hidden = !cards.some((card) => card.dataset.swipeCard);
+  syncUndo();
   const favoritesTab = listTab === 'favorites';
   const directTab = listTab === 'direct';
   $('feed-empty-title').textContent = directTab ? 'Пока нет прямых вакансий.'
@@ -694,15 +720,15 @@ function toggleRemote(value) {
 function buildFilterBar() {
   const items = [
     makeChip('remote:true', 'Удалёнка', () => toggleRemote(true)),
-    makeChip('remote:false', 'Офис', () => toggleRemote(false)),
-    divider()
+    makeChip('remote:false', 'Офис', () => toggleRemote(false))
   ];
+  if (options.salary_choices?.length) items.push(divider());
   (options.salary_choices || []).forEach((value) => {
     items.push(makeChip('salary:' + value, salaryLabel(value), () => {
       filters.minSalary = filters.minSalary === value ? null : value;
     }));
   });
-  items.push(divider());
+  if (options.spheres?.length) items.push(divider());
   (options.spheres || []).forEach((sphere) => {
     items.push(makeChip('sphere:' + sphere.key, sphere.label, () => {
       if (!filters.spheres.delete(sphere.key)) filters.spheres.add(sphere.key);
@@ -1840,6 +1866,7 @@ function switchTab(name) {
   $('feed-list').removeAttribute('aria-busy');
   window.scrollTo(0, 0);
   tab = name;
+  syncUndo();
   syncTabs();
   if (name === 'profile') {
     showProfile();

@@ -61,7 +61,7 @@ def test_loading_skeleton_and_swipe_controls_are_present():
     assert 'id="undo-skip-wrap"' in HTML
     assert 'data-skip aria-label="Пропустить вакансию"' in HTML
     assert "skip.addEventListener('click', () => skipVacancy(item, card))" in JS
-    assert 'card.setPointerCapture(pointerId)' in JS
+    assert 'surface.setPointerCapture(event.pointerId)' in JS
     assert 'function undoSkip()' in JS
     assert "data-detail=\"salary\"" in HTML and "data-detail=\"city\"" in HTML
     assert "hideImproveReview();\n    haptic();\n    showToast('Профиль сохранен')" in JS

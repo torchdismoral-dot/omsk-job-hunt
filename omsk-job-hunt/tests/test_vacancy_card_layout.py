@@ -6,29 +6,26 @@ HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 CSS = (STATIC / "styles.css").read_text(encoding="utf-8")
 
 
-def test_mobile_card_places_actions_below_full_width_summary():
-    assert '<div class="vacancy-heading">' in HTML
-    assert ".vacancy-heading {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);" in CSS
-    assert "@media (min-width: 480px)" in CSS
-    assert "grid-template-columns: minmax(0, 1fr) auto;" in CSS
-    assert ".vacancy-summary {\n  display: block;\n  width: 100%;" in CSS
+def test_card_keeps_actions_separate_from_full_width_summary():
+    card = HTML.split('<template id="card-template">')[1].split('</template>')[0]
+    assert '<div class="vacancy-summary">' in card
+    assert card.index('data-field="title"') < card.index('class="vacancy-actions"')
+    assert '<button type="button" data-toggle aria-expanded="false"' in card
+    assert 'grid-template-columns: minmax(0, 1fr)' in CSS
+    assert 'overflow-wrap: anywhere' in CSS
+    assert 'font-variant-numeric: tabular-nums' in CSS
 
 
-def test_card_titles_and_salary_do_not_break_every_few_characters():
-    assert '<h3 data-field="title" class="mt-3 text-lg font-bold leading-snug tracking-tight"></h3>' in HTML
-    assert ".vacancy-summary [data-field=\"title\"]" in CSS
-    assert "word-break: normal;" in CSS
-    assert ".salary-value {\n  max-width: 100%;\n  overflow-wrap: normal;\n  word-break: keep-all;" in CSS
-
-
-def test_card_surface_and_text_colors_are_explicit_for_both_themes():
-    assert ".vacancy-card {\n  border-color: var(--card-line);\n  background: var(--card-bg);\n  color: var(--card-ink);" in CSS
-    assert ":root.dark {" in CSS
-    assert "--card-bg: #18181b;" in CSS
-    assert "--card-bg: #ffffff;" in CSS
-    assert ":root:not(.dark) .theme-option.is-active" in CSS
-    assert ".dark .theme-option.is-active" in CSS
-    assert ".vacancy-summary [data-field=\"salary\"] {\n  color: var(--card-salary);" in CSS
+def test_card_theme_and_dock_match_markup():
+    assert 'background: var(--card-bg)' in CSS
+    for theme in (':root {', ':root.dark {'):
+        tokens = CSS.split(theme, 1)[1].split('}', 1)[0]
+        for token in ('--card-bg:', '--card-muted:', '--card-salary:', '--card-line:'):
+            assert token in tokens
+    dock = HTML.split('<nav id="tabs"', 1)[1].split('</nav>', 1)[0]
+    assert dock.count('data-tab=') == 6
+    assert 'grid-template-columns: repeat(6, minmax(0, 1fr))' in CSS
+    assert 'calc(var(--bottom-safe) + .5rem)' in CSS
 
 
 def test_tailwind_config_runs_after_tailwind_is_available():

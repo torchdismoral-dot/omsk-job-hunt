@@ -3,8 +3,8 @@ tailwind.config = {
   theme: {
     extend: {
       colors: {
-        accent: { DEFAULT: '#ff4a2b', soft: '#ff9a1f' },
-        ink: '#0a0a0d'
+        accent: { DEFAULT: '#b52444', soft: '#a22943' },
+        ink: '#100e11'
       },
       fontFamily: {
         sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'Arial', 'sans-serif']
